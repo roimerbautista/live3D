@@ -14,6 +14,7 @@ import {
   type WorldState,
 } from "@live3d/shared";
 import { BubbleManager } from "../ui/Bubble.js";
+import { ChatFeed } from "../ui/ChatFeed.js";
 import { QueuePanel } from "../ui/QueuePanel.js";
 import { VotePanel } from "../ui/VotePanel.js";
 
@@ -85,6 +86,7 @@ export class WorldScene extends Phaser.Scene {
   private isHost = false;
 
   private bubbleManager!: BubbleManager;
+  private chatFeed!: ChatFeed;
   private queuePanel!: QueuePanel;
   private votePanel!: VotePanel;
 
@@ -102,6 +104,7 @@ export class WorldScene extends Phaser.Scene {
     this.scale.on("resize", () => this.fitZoom());
 
     this.bubbleManager = new BubbleManager(this);
+    this.chatFeed = new ChatFeed(this);
     this.queuePanel = new QueuePanel(this);
     this.votePanel = new VotePanel(this);
 
@@ -119,7 +122,7 @@ export class WorldScene extends Phaser.Scene {
 
     if (this.input.keyboard) {
       this.keys = this.input.keyboard.addKeys(
-        "W,A,S,D,UP,LEFT,DOWN,RIGHT,N,V,C"
+        "W,A,S,D,UP,LEFT,DOWN,RIGHT,N,V,C,T"
       ) as Record<string, Phaser.Input.Keyboard.Key>;
 
       // Atajos de teclado del Host
@@ -142,6 +145,9 @@ export class WorldScene extends Phaser.Scene {
       this.keys.C?.on("down", () => {
         if (this.isHost && this.room) this.room.send("host_clear");
       });
+
+      // El chat se puede esconder: a veces querés la plaza limpia en cámara.
+      this.keys.T?.on("down", () => this.chatFeed.toggle());
     }
 
     void this.connectServer();
@@ -187,55 +193,219 @@ export class WorldScene extends Phaser.Scene {
     this.cameras.main.setZoom(zoom);
   }
 
+  /**
+   * Dibuja la plaza.
+   *
+   * Estilo limpio con sombras, no pixel art: los avatares son fotos redondas de
+   * TikTok y el pixel art de 16px al lado se ve como dos juegos distintos pegados.
+   *
+   * Todo se dibuja una sola vez en un Graphics estático. Los rectangulos de SOLIDS
+   * siguen siendo exactamente los mismos que colisiona el servidor: cambia como se
+   * ven, no donde estan.
+   */
   private drawPlaza() {
-    const g = this.add.graphics().setDepth(-10);
+    const g = this.add.graphics().setDepth(-20);
+    const rnd = new Phaser.Math.RandomDataGenerator(["live3d-plaza"]);
 
-    // Pasto
-    g.fillStyle(0x3f7d4a, 1);
+    // --- Pasto: tres tonos en parches irregulares. El damero anterior se leia como
+    // un mantel; esto parece cesped.
+    g.fillStyle(0x2f6b3f, 1);
     g.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
-    g.fillStyle(0x448552, 1);
-    for (let y = 0; y < WORLD_HEIGHT; y += TILE_SIZE) {
-      for (let x = 0; x < WORLD_WIDTH; x += TILE_SIZE) {
-        if ((x / TILE_SIZE + y / TILE_SIZE) % 2 === 0) g.fillRect(x, y, TILE_SIZE, TILE_SIZE);
+    for (const [tono, cantidad, radio] of [
+      [0x35764a, 260, 90],
+      [0x3c8152, 180, 60],
+    ] as const) {
+      g.fillStyle(tono, 1);
+      for (let i = 0; i < cantidad; i++) {
+        g.fillCircle(rnd.between(0, WORLD_WIDTH), rnd.between(0, WORLD_HEIGHT), rnd.between(20, radio));
       }
     }
 
-    // Senderos
-    g.fillStyle(0xc2a878, 1);
-    g.fillRect(WORLD_WIDTH / 2 - 56, 0, 112, WORLD_HEIGHT);
-    g.fillRect(0, WORLD_HEIGHT / 2 - 56, WORLD_WIDTH, 112);
-
-    // Plazoleta central
-    g.fillStyle(0xd4bc90, 1);
-    g.fillCircle(WORLD_WIDTH / 2, WORLD_HEIGHT / 2, 190);
-
-    // Obstáculos
-    for (const s of SOLIDS) {
-      g.fillStyle(0x2f4858, 1);
-      g.fillRect(s.x + 3, s.y + 5, s.w, s.h);
-      g.fillStyle(0x6d8a96, 1);
-      g.fillRect(s.x, s.y, s.w, s.h);
+    // Matas de pasto sueltas, para que no quede una alfombra lisa
+    g.fillStyle(0x286038, 0.55);
+    for (let i = 0; i < 700; i++) {
+      const x = rnd.between(0, WORLD_WIDTH);
+      const y = rnd.between(0, WORLD_HEIGHT);
+      g.fillRect(x, y, 3, rnd.between(3, 7));
     }
 
-    // Fuente
-    g.fillStyle(0x4aa3d4, 1);
-    g.fillRect(596, 596, 88, 88);
+    // --- Senderos, con borde de piedra a los costados
+    const anchoCamino = 116;
+    const cx = WORLD_WIDTH / 2;
+    const cy = WORLD_HEIGHT / 2;
 
-    // Borde
-    g.lineStyle(6, 0x25402c, 1);
-    g.strokeRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+    g.fillStyle(0x8a7354, 1);
+    g.fillRect(cx - anchoCamino / 2 - 5, 0, anchoCamino + 10, WORLD_HEIGHT);
+    g.fillRect(0, cy - anchoCamino / 2 - 5, WORLD_WIDTH, anchoCamino + 10);
 
+    g.fillStyle(0xbfa47b, 1);
+    g.fillRect(cx - anchoCamino / 2, 0, anchoCamino, WORLD_HEIGHT);
+    g.fillRect(0, cy - anchoCamino / 2, WORLD_WIDTH, anchoCamino);
+
+    // Textura de baldosas del sendero
+    g.fillStyle(0xb39b74, 0.6);
+    for (let y = 0; y < WORLD_HEIGHT; y += 34) {
+      g.fillRect(cx - anchoCamino / 2, y, anchoCamino, 2);
+    }
+    for (let x = 0; x < WORLD_WIDTH; x += 34) {
+      g.fillRect(x, cy - anchoCamino / 2, 2, anchoCamino);
+    }
+
+    // --- Plazoleta circular, en anillos concentricos
+    g.fillStyle(0x8a7354, 1);
+    g.fillCircle(cx, cy, 196);
+    g.fillStyle(0xcbb489, 1);
+    g.fillCircle(cx, cy, 190);
+    g.fillStyle(0xc0a87c, 1);
+    g.fillCircle(cx, cy, 150);
+    g.fillStyle(0xcbb489, 1);
+    g.fillCircle(cx, cy, 120);
+
+    // --- Canteros de flores en las esquinas de la plazoleta
+    for (const [fx, fy] of [
+      [cx - 150, cy - 150],
+      [cx + 150, cy - 150],
+      [cx - 150, cy + 150],
+      [cx + 150, cy + 150],
+    ]) {
+      g.fillStyle(0x1f4d2c, 1);
+      g.fillCircle(fx, fy, 26);
+      g.fillStyle(0x2f6b3f, 1);
+      g.fillCircle(fx, fy, 22);
+      for (const color of [0xe8617d, 0xf0c04a, 0xe89a4a]) {
+        g.fillStyle(color, 1);
+        for (let i = 0; i < 5; i++) {
+          g.fillCircle(fx + rnd.between(-15, 15), fy + rnd.between(-15, 15), 3);
+        }
+      }
+    }
+
+    this.drawSolids(g, rnd);
+
+    // --- Viñeta: oscurece los bordes del mundo para que la vista caiga al centro
+    g.fillStyle(0x14301d, 1);
+    g.fillRect(0, 0, WORLD_WIDTH, 10);
+    g.fillRect(0, WORLD_HEIGHT - 10, WORLD_WIDTH, 10);
+    g.fillRect(0, 0, 10, WORLD_HEIGHT);
+    g.fillRect(WORLD_WIDTH - 10, 0, 10, WORLD_HEIGHT);
+
+    this.drawPlaceLabels();
+  }
+
+  /**
+   * Los obstaculos. Cada rectangulo de SOLIDS se dibuja como lo que representa, con
+   * su sombra proyectada abajo a la derecha: la sombra es lo que hace que el mundo
+   * deje de verse plano.
+   */
+  private drawSolids(g: Phaser.GameObjects.Graphics, rnd: Phaser.Math.RandomDataGenerator) {
+    const cx = WORLD_WIDTH / 2;
+    const cy = WORLD_HEIGHT / 2;
+
+    // Sombras de todo, primero, para que ninguna quede encima de un objeto
+    g.fillStyle(0x000000, 0.22);
+    for (const s of SOLIDS) {
+      g.fillRoundedRect(s.x + 7, s.y + 9, s.w, s.h, 6);
+    }
+
+    // --- Fuente (580,580,120,120)
+    g.fillStyle(0x9aa6ad, 1);
+    g.fillCircle(cx, cy, 62);
+    g.fillStyle(0xb9c4c9, 1);
+    g.fillCircle(cx, cy, 56);
+    g.fillStyle(0x2f7fa8, 1);
+    g.fillCircle(cx, cy, 46);
+    g.fillStyle(0x49a6d4, 1);
+    g.fillCircle(cx, cy, 42);
+    g.fillStyle(0x7fc9ea, 0.7);
+    g.fillCircle(cx - 10, cy - 10, 14);
+    // Columna del centro
+    g.fillStyle(0x8e9aa1, 1);
+    g.fillCircle(cx, cy, 14);
+    g.fillStyle(0xc3ced3, 1);
+    g.fillCircle(cx, cy - 3, 11);
+
+    // --- Escenario (540,250,200,110): tarima de madera
+    g.fillStyle(0x6b4526, 1);
+    g.fillRoundedRect(540, 250, 200, 110, 6);
+    g.fillStyle(0x8a5b33, 1);
+    g.fillRoundedRect(540, 250, 200, 96, 6);
+    g.fillStyle(0x74492a, 0.8);
+    for (let i = 0; i < 200; i += 22) {
+      g.fillRect(540 + i, 252, 2, 92);
+    }
+    g.fillStyle(0xc2452f, 1);
+    g.fillRect(540, 250, 200, 8);
+
+    // --- Cantero de arboles (900,740,130,130)
+    g.fillStyle(0x4a3625, 1);
+    g.fillRoundedRect(900, 740, 130, 130, 8);
+    g.fillStyle(0x5c4430, 1);
+    g.fillRoundedRect(904, 744, 122, 122, 8);
+    for (const [tx, ty, r] of [
+      [938, 786, 30],
+      [994, 812, 26],
+      [948, 840, 24],
+    ] as const) {
+      g.fillStyle(0x000000, 0.18);
+      g.fillCircle(tx + 5, ty + 7, r);
+      g.fillStyle(0x1d4e2b, 1);
+      g.fillCircle(tx, ty, r);
+      g.fillStyle(0x2a6e3a, 1);
+      g.fillCircle(tx - 4, ty - 5, r - 6);
+      g.fillStyle(0x379048, 0.9);
+      g.fillCircle(tx - 8, ty - 10, r - 14);
+    }
+
+    // --- Bancos (270,700,120,30) y (270,810,120,30)
+    for (const by of [700, 810]) {
+      g.fillStyle(0x5a4029, 1);
+      g.fillRoundedRect(270, by, 120, 30, 4);
+      g.fillStyle(0x8a6236, 1);
+      g.fillRoundedRect(270, by, 120, 22, 4);
+      g.fillStyle(0x6f4e2b, 1);
+      for (let i = 4; i < 120; i += 16) {
+        g.fillRect(270 + i, by + 3, 3, 16);
+      }
+      g.fillStyle(0x3d3d3d, 1);
+      g.fillRect(280, by + 24, 8, 6);
+      g.fillRect(372, by + 24, 8, 6);
+    }
+
+    // --- Farolas: decoracion sin colision, marcan el sendero
+    for (const [lx, ly] of [
+      [cx - 90, cy - 230],
+      [cx + 90, cy - 230],
+      [cx - 90, cy + 230],
+      [cx + 90, cy + 230],
+    ]) {
+      g.fillStyle(0x000000, 0.2);
+      g.fillEllipse(lx + 4, ly + 6, 18, 8);
+      g.fillStyle(0x37414a, 1);
+      g.fillRect(lx - 2, ly - 26, 4, 26);
+      g.fillStyle(0xffd98a, 1);
+      g.fillCircle(lx, ly - 30, 7);
+      g.fillStyle(0xfff3cd, 0.25);
+      g.fillCircle(lx, ly - 30, 16);
+    }
+
+    void rnd;
+  }
+
+  private drawPlaceLabels() {
     for (const place of PLACES) {
       this.add
-        .text(place.x, place.y - place.radius - 6, place.label, {
-          fontSize: "13px",
+        .text(place.x, place.y - place.radius - 8, place.label.toUpperCase(), {
+          fontSize: "12px",
           color: "#ffffff",
           fontFamily: "sans-serif",
+          fontStyle: "bold",
+          stroke: "#14301d",
+          strokeThickness: 4,
         })
         .setOrigin(0.5)
-        .setAlpha(0.5)
-        .setDepth(-5);
+        .setAlpha(0.45)
+        .setDepth(-15);
     }
   }
 
@@ -277,6 +447,7 @@ export class WorldScene extends Phaser.Scene {
       // Comentar es lo que "enciende" tu nombre sobre la cabeza.
       const v = this.avatars.get(msg.avatarId);
       if (v) v.nameUntil = Date.now() + NAME_VISIBLE_MS;
+      this.chatFeed.add(msg);
       this.bubbleManager.showBubble(msg, (id) => {
         const av = this.avatars.get(id);
         return av ? { x: av.container.x, y: av.container.y } : undefined;
@@ -285,6 +456,7 @@ export class WorldScene extends Phaser.Scene {
 
     this.room.onMessage("clear_bubbles", () => {
       this.bubbleManager.clearAll();
+      this.chatFeed.clear();
     });
   }
 
