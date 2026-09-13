@@ -5,8 +5,9 @@ en el live aparece al lado mío al instante, me habla, me sigue y hace la fila p
 al aire — todo por comandos del chat, **sin instalar ni loguear nada**. Después, si se queda,
 puede armarse una vida estilo GTA básico: laburo, plata, ropa, casa, auto.
 
-> Estado: **diseño / Fase 0**. Todavía no hay código. El plan completo está en
-> [`docs/PLAN.md`](docs/PLAN.md).
+> Estado: **Fases 0, 1 y 2 cerradas.** El mundo ya existe, se conecta a un live real y la gente
+> que comenta aparece caminando con su foto de perfil. Próxima: la
+> [Fase 3](docs/plan/fase-3.md), que es donde empiezan a responderte.
 
 ## Cómo funciona
 
@@ -27,6 +28,8 @@ una mejora posterior, no la puerta de entrada. Ver
 |---|---|
 | [`CLAUDE.md`](CLAUDE.md) | reglas del proyecto, comandos y trampas conocidas |
 | [`docs/PLAN.md`](docs/PLAN.md) | plan por fases, de cero a live, con criterios de aceptación |
+| [`docs/plan/`](docs/plan/) | plan detallado de cada fase, escrito justo antes de empezarla |
+| [`docs/OBS.md`](docs/OBS.md) | cómo transmitirlo: configuración de OBS y checklist pre-live |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | diagrama, state schema, bucle del servidor, seguridad |
 | [`docs/TIKTOK.md`](docs/TIKTOK.md) | API de `tiktok-live-connector`, gifts, sign server, login |
 | [`docs/GAME_DESIGN.md`](docs/GAME_DESIGN.md) | loop, stats, trabajos, economía, gifts, moderación |
