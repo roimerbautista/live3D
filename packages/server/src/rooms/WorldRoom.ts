@@ -26,6 +26,9 @@ import {
 import { QueueManager } from "./queue.js";
 import { VotingManager } from "./voting.js";
 
+/** Comandos que solo puede ejecutar el host. */
+const HOST_ONLY_COMMANDS = new Set(["siguiente", "votar", "limpiar"]);
+
 /** Radio del avatar para la colisión. */
 const AVATAR_RADIUS = 11;
 
@@ -176,15 +179,16 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     rawComment: string,
     userId: string
   ): void {
-    const isHostComment =
-      userId === process.env.HOST_TIKTOK_USER_ID ||
-      (process.env.HOST_TIKTOK_USER_ID && userId.includes(process.env.HOST_TIKTOK_USER_ID)) ||
-      player.isHost;
+    // Igualdad estricta, nunca `includes`: con substring, un userId de TikTok que
+    // contuviera al del host lo convertía en host. Y si la variable quedaba vacía,
+    // `"".includes("")` es true para todos.
+    const hostId = process.env.HOST_TIKTOK_USER_ID;
+    const isHostComment = (!!hostId && userId === hostId) || player.isHost;
 
-    const command = parseCommand(rawComment, !!isHostComment);
+    const command = parseCommand(rawComment, isHostComment);
 
     if (command) {
-      this.executeCommand(avatarId, player, command, rawComment);
+      this.executeCommand(avatarId, player, command, rawComment, isHostComment);
       return;
     }
 
@@ -232,9 +236,18 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     avatarId: string,
     player: PlayerState,
     command: ReturnType<typeof parseCommand>,
-    rawComment: string
+    rawComment: string,
+    isHost = false
   ): void {
     if (!command) return;
+
+    // Segunda barrera, a propósito. El parser ya filtra, pero este método también se
+    // llama desde las teclas del host, y un permiso que se controla en un solo lugar
+    // es un permiso que se pierde en el próximo refactor.
+    if (HOST_ONLY_COMMANDS.has(command.type) && !isHost) {
+      console.warn(`[world] ${avatarId} intentó "${command.type}" sin ser host`);
+      return;
+    }
 
     const now = Date.now();
 

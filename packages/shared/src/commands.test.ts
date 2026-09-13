@@ -93,3 +93,31 @@ test("parseCommand: comentarios comunes no son comandos (devuelve null)", () => 
   assert.equal(parseCommand("te sigo crack"), null);
   assert.equal(parseCommand(""), null);
 });
+
+test("parseCommand: un espectador NO puede ejecutar comandos de host", () => {
+  // Regresión: antes la condición era `isHost || hasPrefix`, así que cualquiera
+  // con un "!" adelante avanzaba la fila, limpiaba las burbujas o lanzaba votaciones.
+  for (const texto of ["!siguiente", "/siguiente", "!next", "!sig", "!avanzar", "!limpiar", "!clear", "!borrar", "!votar SI=plaza NO=parque"]) {
+    assert.equal(parseCommand(texto, false), null, `"${texto}" no debería hacer nada sin ser host`);
+  }
+});
+
+test("parseCommand: el host sí puede", () => {
+  assert.equal(parseCommand("!siguiente", true)?.type, "siguiente");
+  assert.equal(parseCommand("!limpiar", true)?.type, "limpiar");
+  assert.equal(parseCommand("!votar SI=fuente NO=escenario", true)?.type, "votar");
+});
+
+test("parseCommand: los comentarios normales no disparan acciones", () => {
+  // Regresión: sin exigir prefijo, "hola" saludaba y "colores lindos" cambiaba el color.
+  for (const texto of ["hola", "chau", "adios", "fiesta", "colores lindos", "ropa nueva", "bailar todos", "que lindo esto", "seguirme?"]) {
+    assert.equal(parseCommand(texto, false), null, `"${texto}" es chat, no comando`);
+  }
+});
+
+test("parseCommand: con prefijo esos mismos sí funcionan", () => {
+  assert.equal(parseCommand("!hola")?.type, "saludar");
+  assert.equal(parseCommand("!bailar")?.type, "bailar");
+  assert.equal(parseCommand("!color 3")?.type, "color");
+  assert.equal(parseCommand("!colores"), null, "!colores no es !color");
+});

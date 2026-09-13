@@ -169,8 +169,13 @@ export function parseCommand(rawText: string, isHost: boolean = false): ParsedCo
 
   if (!norm) return null;
 
-  // 1. Comandos de Host (tienen prioridad)
-  if (isHost || hasPrefix) {
+  // 1. Comandos de host.
+  //
+  // Va `isHost`, NO `isHost || hasPrefix`: con el `||`, cualquier espectador que
+  // escribiera "!siguiente" avanzaba la fila, "!limpiar" borraba todas las burbujas
+  // de la transmisión y "!votar" lanzaba una votación. En un live con desconocidos
+  // eso lo encuentra alguien el primer día.
+  if (isHost && hasPrefix) {
     if (norm === "siguiente" || norm === "next" || norm === "sig" || norm === "avanzar") {
       return { type: "siguiente" };
     }
@@ -183,6 +188,14 @@ export function parseCommand(rawText: string, isHost: boolean = false): ParsedCo
       return parseVoteCommand(cleaned, norm);
     }
   }
+
+  // De acá en adelante todo exige prefijo explícito (! o /).
+  //
+  // Sin esto, comentarios normales disparaban acciones: "hola" y "chau" hacían
+  // saludar, "fiesta" hacía bailar, y "colores lindos" o "ropa nueva" te cambiaban
+  // el color del avatar. En un live la mayoría de los comentarios son de una sola
+  // palabra, así que pasaba todo el tiempo.
+  if (!hasPrefix) return null;
 
   // 2. Comandos de movimiento explícitos
   if (
@@ -240,8 +253,11 @@ export function parseCommand(rawText: string, isHost: boolean = false): ParsedCo
   }
 
   // 5. Color / Ropa
-  if (norm.startsWith("color") || norm.startsWith("ropa") || norm.startsWith("skin") || norm.startsWith("tinte")) {
-    const parts = norm.split(/\s+/);
+  // Token exacto, no `startsWith`: con startsWith, "!colores" o "!ropaje" también
+  // entraban acá.
+  const parts = norm.split(/\s+/);
+  const head = parts[0] ?? "";
+  if (head === "color" || head === "ropa" || head === "skin" || head === "tinte") {
     const arg = parts[1]?.toLowerCase();
     let chosenColor = COLOR_PALETTE[Math.floor(Math.random() * COLOR_PALETTE.length)]!;
 

@@ -8,7 +8,8 @@
     "build": "tsc",
     "start": "node --env-file=../../.env dist/index.js",
     "typecheck": "tsc --noEmit",
-    "tiktok:test": "tsx --env-file=../../.env src/tiktok/cli.ts"
+    "tiktok:test": "tsx --env-file=../../.env src/tiktok/cli.ts",
+    "tiktok:whoami": "tsx --env-file=../../.env src/tiktok/whoami.ts"
   },
   "dependencies": {
     "@colyseus/ws-transport": "^0.18.2",

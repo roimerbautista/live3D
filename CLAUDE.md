@@ -41,6 +41,8 @@ npm run dev:client
 npm run typecheck
 npm run build
 npm run clean        # borra los dist de los 3 paquetes
+npm run test                      # suite de tests (node --test)
+npm run tiktok:whoami -- @usuario # tu userId de TikTok, para HOST_TIKTOK_USER_ID
 npm run tiktok:test               # simulador: eventos falsos por consola
 npm run tiktok:test -- @usuario   # live real
 npm run tiktok:test -- --raw      # además vuelca el objeto crudo
@@ -100,6 +102,16 @@ de bootear, dejándolo colgado sin escuchar nunca.
   reemplaza el comportamiento por defecto de Node (terminar), así que el proceso sobrevive
   reteniendo el puerto y `tsx watch` espera para siempre. Para limpiar al cerrar, usar
   `gameServer.onShutdown(...)`.
+- **Los userId de TikTok tienen 19 dígitos: nunca los toques como `number`.** Si salen de
+  JSON (por ejemplo `roomInfo.owner.id`) llegan **redondeados** y el valor se ve válido pero
+  es incorrecto; comparado contra el `user.id` del protobuf nunca coincide y no hay ningún
+  error que lo explique. Los del protobuf ya vienen como string exacto: usar esos.
+- **Los permisos de host se chequean en dos lugares** (el parser y `executeCommand`), a
+  propósito. Un permiso que vive en un solo `if` es un permiso que se pierde en el próximo
+  refactor — y acá el costo es que un espectador cualquiera avance la fila o borre las
+  burbujas en pleno live.
+- **Todo comando exige prefijo `!` o `/`.** Sin eso, comentarios comunes de una palabra
+  ("hola", "fiesta") disparaban acciones, y en un live la mayoría de los comentarios son así.
 - **`enableExtendedGiftInfo: true` rompe la conexión con TikTok**: pega a un endpoint de Euler
   Stream que exige plan Business. El error dice "Failed to sign a request" y parece un problema
   de auth, pero es esa sola opción. El costo en diamantes ya viene en `gift.diamondCount`.
