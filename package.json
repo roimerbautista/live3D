@@ -1,0 +1,20 @@
+{
+  "name": "live3d",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n \"server,client\" -c \"blue.bold,magenta.bold\" \"npm run dev -w @live3d/server\" \"npm run dev -w @live3d/client\"",
+    "dev:server": "npm run dev -w @live3d/server",
+    "dev:client": "npm run dev -w @live3d/client",
+    "typecheck": "npm run typecheck --workspaces",
+    "build": "npm run build --workspaces"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.0"
+  }
+}

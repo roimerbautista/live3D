@@ -1,0 +1,26 @@
+node_modules/
+dist/
+build/
+.vite/
+
+# secretos y datos
+.env
+.env.local
+data/
+*.db
+*.db-journal
+*.db-wal
+
+# logs
+*.log
+npm-debug.log*
+
+# sistema / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# claude
+.claude/settings.local.json
