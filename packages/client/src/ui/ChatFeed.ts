@@ -11,7 +11,6 @@ import type { BubbleMessage } from "@live3d/shared";
 const MAX_LINES = 9;
 const LINE_HEIGHT = 19;
 const PANEL_WIDTH = 330;
-const MARGIN = 12;
 
 interface ChatLine {
   who: Phaser.GameObjects.Text;
@@ -31,23 +30,24 @@ export class ChatFeed {
       .setScrollFactor(0)
       .setDepth(900);
 
-    this.layout();
-    scene.scale.on("resize", () => this.layout());
+    this.paintBackground();
   }
 
-  /** Anclado abajo a la izquierda: la parte de la pantalla que menos tapa la acción. */
-  private layout(): void {
-    const height = MAX_LINES * LINE_HEIGHT + 16;
-    const x = MARGIN;
-    const y = this.scene.scale.height - height - MARGIN;
+  /** Alto del panel. Lo usa WorldScene para apilarlo arriba de la ayuda de comandos. */
+  get height(): number {
+    return MAX_LINES * LINE_HEIGHT + 16;
+  }
 
-    this.container.setPosition(x, y);
+  /** Lo posiciona WorldScene.layoutUI(), que compensa el zoom de la camara. */
+  get root(): Phaser.GameObjects.Container {
+    return this.container;
+  }
 
+  private paintBackground(): void {
+    const height = this.height;
     this.bg.clear();
     this.bg.fillStyle(0x000000, 0.42);
     this.bg.fillRoundedRect(0, 0, PANEL_WIDTH, height, 8);
-
-    this.reflow();
   }
 
   add(msg: BubbleMessage): void {

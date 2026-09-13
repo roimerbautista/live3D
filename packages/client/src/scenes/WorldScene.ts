@@ -122,6 +122,9 @@ export class WorldScene extends Phaser.Scene {
 
     this.createHelpHud();
 
+    // Recien acá existe toda la interfaz: fitZoom() ya corrió antes de que estuviera.
+    this.layoutUI();
+
     if (this.input.keyboard) {
       this.keys = this.input.keyboard.addKeys(
         "W,A,S,D,UP,LEFT,DOWN,RIGHT,N,V,C,T"
@@ -181,18 +184,65 @@ export class WorldScene extends Phaser.Scene {
     });
 
     this.helpHud = this.add
-      .container(12, this.scale.height - 88, [bg, title, col1, col2])
+      .container(0, 0, [bg, title, col1, col2])
       .setScrollFactor(0)
       .setDepth(1800);
+  }
 
-    this.scale.on("resize", (gameSize: { height: number }) => {
-      this.helpHud.setPosition(12, gameSize.height - 88);
-    });
+  /**
+   * Posiciona TODA la interfaz, compensando el zoom de la camara.
+   *
+   * `setScrollFactor(0)` fija un objeto contra el scroll, pero NO contra el zoom: la
+   * camara igual lo escala y lo desplaza alrededor de su centro. Como el zoom se
+   * adapta al tamano de la ventana, en pantallas grandes la interfaz se iba
+   * literalmente fuera de pantalla — por eso "no aparecia".
+   *
+   * La correccion: escalar 1/zoom y ubicar en la coordenada que, despues de aplicar
+   * la transformacion de la camara, cae donde queremos.
+   */
+  private layoutUI(): void {
+    // fitZoom() corre antes de que exista la interfaz (hace falta la camara lista
+    // para dibujar el mundo). Si no se sale acá, la primera llamada revienta al leer
+    // this.chatFeed.height y la excepcion aborta create(): pantalla negra entera,
+    // sin plaza, sin avatares y sin ningun cartel.
+    if (!this.chatFeed || !this.helpHud || !this.statusText) return;
+
+    const zoom = this.cameras.main.zoom;
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const cx = w / 2;
+    const cy = h / 2;
+
+    const anclar = (
+      obj: Phaser.GameObjects.Components.Transform | undefined,
+      sx: number,
+      sy: number
+    ) => {
+      if (!obj) return;
+      obj.setScale(1 / zoom);
+      obj.setPosition((sx - cx) / zoom + cx, (sy - cy) / zoom + cy);
+    };
+
+    const MARGEN = 12;
+    const ALTO_AYUDA = 76;
+
+    anclar(this.statusText, MARGEN, MARGEN);
+    anclar(this.crowdText, MARGEN, MARGEN + 20);
+    anclar(this.votePanel?.root, cx, 52);
+    anclar(this.queuePanel?.root, w - 150, 90);
+
+    // El chat va apilado ARRIBA de la ayuda de comandos: antes los dos estaban
+    // anclados abajo a la izquierda y se superponian.
+    const yAyuda = h - ALTO_AYUDA - MARGEN;
+    anclar(this.helpHud, MARGEN, yAyuda);
+    anclar(this.chatFeed?.root, MARGEN, yAyuda - this.chatFeed.height - 10);
   }
 
   private fitZoom() {
     const zoom = Math.max(this.scale.width / WORLD_WIDTH, this.scale.height / WORLD_HEIGHT, 1);
     this.cameras.main.setZoom(zoom);
+    // La interfaz depende del zoom, asi que se reubica junto con el.
+    this.layoutUI();
   }
 
   /**

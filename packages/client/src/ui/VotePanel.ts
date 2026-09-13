@@ -72,9 +72,12 @@ export class VotePanel {
       .setDepth(1600)
       .setVisible(false);
 
-    scene.scale.on("resize", (gameSize: { width: number }) => {
-      this.container.setPosition(gameSize.width / 2, 45);
-    });
+
+  }
+
+  /** Lo posiciona WorldScene.layoutUI(), que compensa el zoom de la camara. */
+  get root(): Phaser.GameObjects.Container {
+    return this.container;
   }
 
   update(vote: VoteState): void {

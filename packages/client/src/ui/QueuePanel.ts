@@ -68,9 +68,12 @@ export class QueuePanel {
       .setDepth(1500)
       .setVisible(false);
 
-    scene.scale.on("resize", (gameSize: { width: number }) => {
-      this.container.setPosition(gameSize.width - 150, 80);
-    });
+
+  }
+
+  /** Lo posiciona WorldScene.layoutUI(), que compensa el zoom de la camara. */
+  get root(): Phaser.GameObjects.Container {
+    return this.container;
   }
 
   update(queue: QueueState, hostPos?: { x: number; y: number; dir: number }): void {
