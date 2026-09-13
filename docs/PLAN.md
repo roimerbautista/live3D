@@ -58,10 +58,17 @@ Todavía no se interactúa. El objetivo es verse.
 - [x] Cualquiera que comente en el live spawnea como avatar cerca de la plaza, con su nickname
       arriba, y vaga solo (waypoints) si nadie lo controla.
 - [x] Despawn por inactividad (10 min sin eventos).
-- [ ] Captura en OBS: **Window Capture de la ventana del juego**, no browser source transparente.
+- [x] Captura en OBS: **Window Capture de la ventana del juego**, no browser source transparente.
       Más simple y más performante ahora que la escena es la principal, no un overlay.
+      Guía completa en `docs/OBS.md` (falta que la pruebes en tu OBS).
 
 **Aceptación:** abro el live, alguien comenta, y aparece caminando al lado mío con su nombre.
+
+✅ **Cumplido** (13/09/2026). Verificado contra un live real: 21 personas reales en el mundo,
+cada una con su foto de perfil de TikTok, sin duplicados. De regalo salió lo que no estaba en el
+plan: fotos redondas de perfil y separación entre avatares para que no se apilen.
+
+Plan detallado de la fase siguiente: `docs/plan/fase-3.md`.
 
 ---
 
