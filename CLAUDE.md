@@ -76,8 +76,12 @@ de bootear, dejándolo colgado sin escuchar nunca.
   jugador, nunca en la pantalla transmitida.
 - `tiktok-live-connector` **solo funciona si el live está activo**. Para desarrollar hay que usar
   el **simulador de eventos** (Fase 1) — no depender de estar en vivo.
-- Las URLs de avatar de TikTok expiran y son de CDN. No guardarlas como fuente de verdad:
-  descargar/cachear o generar un avatar pixelado determinístico desde el `userId`.
+- **Las fotos de perfil de TikTok se pueden cargar directo** (el CDN manda
+  `Access-Control-Allow-Origin: *`), pero la URL viene **firmada y vence en ~2 días**
+  (`x-expires` en el query string). Por eso el servidor la refresca con cada evento y
+  **nunca se persiste en la DB**: se guarda el `userId` y se vuelve a pedir. Todo avatar
+  tiene respaldo (cuadrado del color de la persona + inicial) por si la carga falla:
+  un avatar invisible es peor que uno feo.
 - Phaser 4 ≠ Phaser 3. Los tutoriales viejos usan pipelines v3 que ya no existen.
 - **Las variables `VITE_*` salen del `.env` de la raíz**, no de `packages/client/`. Eso lo
   habilita `envDir` en `vite.config.ts`: sin eso quedan `undefined` en silencio y el cliente

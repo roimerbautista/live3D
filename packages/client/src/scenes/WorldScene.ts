@@ -13,8 +13,14 @@ import {
 
 interface AvatarVisual {
   container: Phaser.GameObjects.Container;
-  body: Phaser.GameObjects.Rectangle;
+  body: Phaser.GameObjects.Arc;
   label: Phaser.GameObjects.Text;
+  /** Se muestra hasta que carga la foto, o para siempre si no hay foto. */
+  initial: Phaser.GameObjects.Text;
+  photo?: Phaser.GameObjects.Image;
+  size: number;
+  /** Qué URL ya pedimos, para no volver a pedirla cuando el servidor la refresca. */
+  requestedUrl?: string;
   /** Posición autoritativa del servidor. El container interpola hacia acá. */
   targetX: number;
   targetY: number;
@@ -22,6 +28,38 @@ interface AvatarVisual {
 
 /** El servidor corre a 20 Hz; sin interpolar, los avatares se moverían a los saltos. */
 const LERP = 0.22;
+
+/** Lado del recorte circular. 72px es lo que sirve el CDN de TikTok. */
+const PHOTO_SIZE = 72;
+
+/**
+ * Recorta la foto en círculo UNA sola vez y la deja cacheada como textura nueva.
+ *
+ * La alternativa obvia (una máscara geométrica por avatar) cuesta por frame y por
+ * avatar: con 250 personas en pantalla eso se nota. Acá el costo se paga una vez
+ * por persona y después es una imagen común.
+ */
+function makeCircularTexture(scene: Phaser.Scene, sourceKey: string): string {
+  const circleKey = `${sourceKey}_round`;
+  if (scene.textures.exists(circleKey)) return circleKey;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = PHOTO_SIZE;
+  canvas.height = PHOTO_SIZE;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return sourceKey;
+
+  ctx.beginPath();
+  ctx.arc(PHOTO_SIZE / 2, PHOTO_SIZE / 2, PHOTO_SIZE / 2, 0, Math.PI * 2);
+  ctx.closePath();
+  ctx.clip();
+
+  const source = scene.textures.get(sourceKey).getSourceImage();
+  ctx.drawImage(source as CanvasImageSource, 0, 0, PHOTO_SIZE, PHOTO_SIZE);
+
+  scene.textures.addCanvas(circleKey, canvas);
+  return circleKey;
+}
 
 export class WorldScene extends Phaser.Scene {
   private client!: Client;
@@ -169,10 +207,22 @@ export class WorldScene extends Phaser.Scene {
 
   private addAvatar(player: PlayerState, avatarId: string) {
     const isMine = !player.userId || player.isHost === this.isHost;
-    const size = player.isHost ? 26 : 20;
+    const size = player.isHost ? 28 : 22;
 
-    const body = this.add.rectangle(0, 0, size, size, player.tint);
+    // Respaldo: círculo del color de la persona con su inicial. Se ve mientras
+    // carga la foto, y queda para siempre si el usuario no tiene o falla la carga.
+    // Redondo igual que la foto: si fuera cuadrado, se vería el cambio al cargar.
+    const body = this.add.circle(0, 0, size / 2, player.tint);
     body.setStrokeStyle(2, player.isHost ? 0xffffff : 0x1b2b1f, 0.9);
+
+    const initial = this.add
+      .text(0, 0, (player.nickname || player.uniqueId || "?").slice(0, 1).toUpperCase(), {
+        fontSize: `${Math.round(size * 0.62)}px`,
+        color: "#1b2b1f",
+        fontFamily: "sans-serif",
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5);
 
     const label = this.add
       .text(0, -size / 2 - 12, player.nickname || player.uniqueId, {
@@ -184,11 +234,20 @@ export class WorldScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    const container = this.add.container(player.x, player.y, [body, label]);
+    const container = this.add.container(player.x, player.y, [body, initial, label]);
     container.setDepth(player.y);
 
-    const visual: AvatarVisual = { container, body, label, targetX: player.x, targetY: player.y };
+    const visual: AvatarVisual = {
+      container,
+      body,
+      label,
+      initial,
+      size,
+      targetX: player.x,
+      targetY: player.y,
+    };
     this.avatars.set(avatarId, visual);
+    this.requestPhoto(visual, avatarId, player.avatarUrl);
 
     // La cámara sigue al host. Si no hay host conectado, sigue a tu propio avatar.
     if (player.isHost) {
@@ -203,7 +262,49 @@ export class WorldScene extends Phaser.Scene {
       visual.targetX = player.x;
       visual.targetY = player.y;
       if (label.text !== player.nickname && player.nickname) label.setText(player.nickname);
+      // La URL de TikTok viene firmada y vence; el servidor la refresca durante el live.
+      this.requestPhoto(visual, avatarId, player.avatarUrl);
     });
+  }
+
+  /**
+   * Carga la foto de perfil y la pone sobre el cuadrado de respaldo.
+   *
+   * Si falla (URL vencida, sin conexión, usuario sin foto) no pasa nada: queda el
+   * cuadrado con la inicial. Nunca hay que dejar un avatar invisible.
+   */
+  private requestPhoto(visual: AvatarVisual, avatarId: string, url: string) {
+    if (!url || visual.requestedUrl === url || visual.photo) return;
+    visual.requestedUrl = url;
+
+    const key = `av_${avatarId}`;
+    if (this.textures.exists(key)) {
+      this.attachPhoto(visual, key);
+      return;
+    }
+
+    this.load.image(key, url);
+    this.load.once(`filecomplete-image-${key}`, () => this.attachPhoto(visual, key));
+    // Sin este handler, un 404 o una URL vencida tira un error suelto en consola
+    // por cada avatar y ensucia el log entero.
+    this.load.once(`fileerror-image-${key}`, () => {
+      visual.requestedUrl = undefined;
+    });
+    if (!this.load.isLoading()) this.load.start();
+  }
+
+  private attachPhoto(visual: AvatarVisual, key: string) {
+    if (visual.photo || !visual.container.active) return;
+
+    const circleKey = makeCircularTexture(this, key);
+    const photo = this.add.image(0, 0, circleKey).setDisplaySize(visual.size, visual.size);
+    visual.photo = photo;
+    // Debajo del nombre para que el texto siga arriba de todo.
+    visual.container.addAt(photo, visual.container.length - 1);
+    visual.initial.setVisible(false);
+    // El aro del color de la persona queda asomando alrededor de la foto: sirve para
+    // reconocer a alguien de lejos, cuando la foto es un puntito de 22px.
+    visual.body.setRadius(visual.size / 2 + 2);
   }
 
   private hostPresent(): boolean {

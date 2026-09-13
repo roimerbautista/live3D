@@ -58,13 +58,15 @@ export class FakeSource extends BaseLiveSource {
   }
 
   async start(): Promise<void> {
+    // El índice va en el nick: sin eso salían nombres repetidos y parecía que el
+    // mundo duplicaba usuarios, cuando en realidad eran personas distintas.
     this.audience = Array.from({ length: this.options.audienceSize }, (_, i) => {
-      const nick = `${pick(NICKS)}${randomInt(1, 999)}`;
+      const nick = `${pick(NICKS)}${i + 1}`;
       return {
         userId: `fake_${100000 + i}`,
         uniqueId: nick.toLowerCase(),
         nickname: nick,
-        avatarUrl: "",
+        avatarUrl: fakeAvatar(nick, i),
       };
     });
 
@@ -129,6 +131,22 @@ export class FakeSource extends BaseLiveSource {
       }
     }
   }
+}
+
+/**
+ * Foto de perfil sintética como data-URI, para que el camino de "cargar la imagen
+ * del usuario" también se ejercite con el simulador. Si solo funcionara con el live
+ * real, este código se probaría por primera vez al aire.
+ */
+function fakeAvatar(nick: string, seed: number): string {
+  const hue = (seed * 47) % 360;
+  const initial = nick.slice(0, 1).toUpperCase();
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72">` +
+    `<rect width="72" height="72" fill="hsl(${hue},58%,48%)"/>` +
+    `<text x="36" y="50" font-size="38" font-family="sans-serif" fill="#fff" text-anchor="middle">${initial}</text>` +
+    `</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
 function pick<T>(items: readonly T[]): T {

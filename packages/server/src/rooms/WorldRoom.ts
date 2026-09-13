@@ -93,11 +93,14 @@ export class WorldRoom extends Room<{ state: WorldState }> {
         userId: event.userId,
         uniqueId: event.uniqueId,
         nickname: event.nickname || event.uniqueId || "anónimo",
+        avatarUrl: event.avatarUrl,
       });
-    } else if (event.uniqueId && player.uniqueId !== event.uniqueId) {
-      // Se cambió el @handle: actualizamos, pero la clave sigue siendo el userId.
-      player.uniqueId = event.uniqueId;
-      if (event.nickname) player.nickname = event.nickname;
+    } else {
+      // Se pudo cambiar el @handle o el nombre: la clave sigue siendo el userId.
+      if (event.uniqueId && player.uniqueId !== event.uniqueId) player.uniqueId = event.uniqueId;
+      if (event.nickname && player.nickname !== event.nickname) player.nickname = event.nickname;
+      // La URL de la foto viene firmada y vence: refrescarla mientras dure el live.
+      if (event.avatarUrl && player.avatarUrl !== event.avatarUrl) player.avatarUrl = event.avatarUrl;
     }
 
     const brain = this.brains.get(avatarId);
@@ -106,13 +109,14 @@ export class WorldRoom extends Room<{ state: WorldState }> {
 
   private spawnAvatar(
     avatarId: string,
-    identity: { userId: string; uniqueId: string; nickname: string }
+    identity: { userId: string; uniqueId: string; nickname: string; avatarUrl?: string }
   ): PlayerState {
     const player = new PlayerState();
     player.avatarId = avatarId;
     player.userId = identity.userId;
     player.uniqueId = identity.uniqueId;
     player.nickname = identity.nickname;
+    player.avatarUrl = identity.avatarUrl ?? "";
     player.tint = colorFromId(identity.userId || avatarId);
     player.controlled = false;
     player.behavior = Behavior.WANDER;

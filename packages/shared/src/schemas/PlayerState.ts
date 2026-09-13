@@ -16,6 +16,12 @@ export class PlayerState extends Schema {
   /** El @handle. Puede cambiar: nunca usarlo como clave. */
   @type("string") uniqueId: string = "";
   @type("string") nickname: string = "";
+  /**
+   * Foto de perfil del CDN de TikTok. Se refresca con cada evento porque la URL
+   * viene firmada y expira (~2 días). Nunca persistirla en la DB: guardar el userId
+   * y volver a pedirla.
+   */
+  @type("string") avatarUrl: string = "";
 
   @type("number") x: number = 0;
   @type("number") y: number = 0;
