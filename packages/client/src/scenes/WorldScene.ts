@@ -1,44 +1,39 @@
 import Phaser from "phaser";
 import { Client, Room, getStateCallbacks } from "@colyseus/sdk";
 import {
+  Emote,
   PLACES,
   SOLIDS,
   TILE_SIZE,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  type BubbleMessage,
   type MoveIntent,
   type PlayerState,
   type WorldState,
 } from "@live3d/shared";
+import { BubbleManager } from "../ui/Bubble.js";
+import { QueuePanel } from "../ui/QueuePanel.js";
+import { VotePanel } from "../ui/VotePanel.js";
 
 interface AvatarVisual {
   container: Phaser.GameObjects.Container;
   body: Phaser.GameObjects.Arc;
   label: Phaser.GameObjects.Text;
-  /** Se muestra hasta que carga la foto, o para siempre si no hay foto. */
   initial: Phaser.GameObjects.Text;
+  emoteBadge?: Phaser.GameObjects.Text;
   photo?: Phaser.GameObjects.Image;
   size: number;
-  /** Qué URL ya pedimos, para no volver a pedirla cuando el servidor la refresca. */
   requestedUrl?: string;
-  /** Posición autoritativa del servidor. El container interpola hacia acá. */
   targetX: number;
   targetY: number;
+  emote: number;
+  tint: number;
 }
 
-/** El servidor corre a 20 Hz; sin interpolar, los avatares se moverían a los saltos. */
 const LERP = 0.22;
-
-/** Lado del recorte circular. 72px es lo que sirve el CDN de TikTok. */
 const PHOTO_SIZE = 72;
 
-/**
- * Recorta la foto en círculo UNA sola vez y la deja cacheada como textura nueva.
- *
- * La alternativa obvia (una máscara geométrica por avatar) cuesta por frame y por
- * avatar: con 250 personas en pantalla eso se nota. Acá el costo se paga una vez
- * por persona y después es una imagen común.
- */
 function makeCircularTexture(scene: Phaser.Scene, sourceKey: string): string {
   const circleKey = `${sourceKey}_round`;
   if (scene.textures.exists(circleKey)) return circleKey;
@@ -68,9 +63,14 @@ export class WorldScene extends Phaser.Scene {
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private statusText!: Phaser.GameObjects.Text;
   private crowdText!: Phaser.GameObjects.Text;
+  private helpHud!: Phaser.GameObjects.Container;
   private lastIntent: MoveIntent = { x: 0, y: 0 };
   private myAvatarId?: string;
   private isHost = false;
+
+  private bubbleManager!: BubbleManager;
+  private queuePanel!: QueuePanel;
+  private votePanel!: VotePanel;
 
   constructor() {
     super("WorldScene");
@@ -85,41 +85,92 @@ export class WorldScene extends Phaser.Scene {
     this.fitZoom();
     this.scale.on("resize", () => this.fitZoom());
 
+    this.bubbleManager = new BubbleManager(this);
+    this.queuePanel = new QueuePanel(this);
+    this.votePanel = new VotePanel(this);
+
     this.statusText = this.add
       .text(12, 12, "Conectando…", { fontSize: "14px", color: "#ffd23f", fontFamily: "monospace" })
       .setScrollFactor(0)
-      .setDepth(1000);
+      .setDepth(2000);
 
     this.crowdText = this.add
       .text(12, 32, "", { fontSize: "13px", color: "#9fe8c0", fontFamily: "monospace" })
       .setScrollFactor(0)
-      .setDepth(1000);
+      .setDepth(2000);
+
+    this.createHelpHud();
 
     if (this.input.keyboard) {
-      this.keys = this.input.keyboard.addKeys("W,A,S,D,UP,LEFT,DOWN,RIGHT") as Record<
-        string,
-        Phaser.Input.Keyboard.Key
-      >;
+      this.keys = this.input.keyboard.addKeys(
+        "W,A,S,D,UP,LEFT,DOWN,RIGHT,N,V,C"
+      ) as Record<string, Phaser.Input.Keyboard.Key>;
+
+      // Atajos de teclado del Host
+      this.keys.N?.on("down", () => {
+        if (this.isHost && this.room) this.room.send("host_next");
+      });
+
+      this.keys.V?.on("down", () => {
+        if (this.isHost && this.room) {
+          this.room.send("host_vote", {
+            question: "¿A dónde vamos?",
+            labelA: "Plaza",
+            placeA: "fuente",
+            labelB: "Escenario",
+            placeB: "escenario",
+          });
+        }
+      });
+
+      this.keys.C?.on("down", () => {
+        if (this.isHost && this.room) this.room.send("host_clear");
+      });
     }
 
     void this.connectServer();
   }
 
-  /**
-   * Zoom mínimo para que el mundo tape toda la ventana.
-   *
-   * Con la cámara limitada a los bordes del mundo, si el mundo dibujado es más chico
-   * que la ventana quedan franjas negras al costado — feo, y en un live es peor.
-   */
+  private createHelpHud(): void {
+    const bg = this.add.graphics();
+    bg.fillStyle(0x000000, 0.6);
+    bg.fillRoundedRect(0, 0, 290, 76, 8);
+
+    const title = this.add.text(10, 6, "COMANDOS DE CHAT:", {
+      fontSize: "10px",
+      color: "#facc15",
+      fontFamily: "monospace",
+      fontStyle: "bold",
+    });
+
+    const col1 = this.add.text(
+      10,
+      22,
+      "!ir <lugar>  ·  !seguirme  ·  !parar\n!bailar  ·  !saltar  ·  !saludar",
+      { fontSize: "11px", color: "#e2e8f0", fontFamily: "monospace" }
+    );
+
+    const col2 = this.add.text(10, 54, "!fila (para hablar)  ·  !color <1-10>", {
+      fontSize: "11px",
+      color: "#67e8f9",
+      fontFamily: "monospace",
+    });
+
+    this.helpHud = this.add
+      .container(12, this.scale.height - 88, [bg, title, col1, col2])
+      .setScrollFactor(0)
+      .setDepth(1800);
+
+    this.scale.on("resize", (gameSize: { height: number }) => {
+      this.helpHud.setPosition(12, gameSize.height - 88);
+    });
+  }
+
   private fitZoom() {
     const zoom = Math.max(this.scale.width / WORLD_WIDTH, this.scale.height / WORLD_HEIGHT, 1);
     this.cameras.main.setZoom(zoom);
   }
 
-  /**
-   * La plaza dibujada a mano con formas. En la Fase 6 esto lo reemplaza el mapa de
-   * Tiled con tilesets de Kenney; por ahora alcanza para ver a la gente moverse.
-   */
   private drawPlaza() {
     const g = this.add.graphics().setDepth(-10);
 
@@ -127,7 +178,6 @@ export class WorldScene extends Phaser.Scene {
     g.fillStyle(0x3f7d4a, 1);
     g.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
-    // Textura sutil del pasto para que no sea un plano verde muerto
     g.fillStyle(0x448552, 1);
     for (let y = 0; y < WORLD_HEIGHT; y += TILE_SIZE) {
       for (let x = 0; x < WORLD_WIDTH; x += TILE_SIZE) {
@@ -135,16 +185,16 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
-    // Senderos en cruz hacia el centro
+    // Senderos
     g.fillStyle(0xc2a878, 1);
     g.fillRect(WORLD_WIDTH / 2 - 56, 0, 112, WORLD_HEIGHT);
     g.fillRect(0, WORLD_HEIGHT / 2 - 56, WORLD_WIDTH, 112);
 
-    // Plazoleta circular del centro
+    // Plazoleta central
     g.fillStyle(0xd4bc90, 1);
     g.fillCircle(WORLD_WIDTH / 2, WORLD_HEIGHT / 2, 190);
 
-    // Obstáculos: exactamente los mismos rectángulos que colisiona el servidor
+    // Obstáculos
     for (const s of SOLIDS) {
       g.fillStyle(0x2f4858, 1);
       g.fillRect(s.x + 3, s.y + 5, s.w, s.h);
@@ -152,11 +202,11 @@ export class WorldScene extends Phaser.Scene {
       g.fillRect(s.x, s.y, s.w, s.h);
     }
 
-    // Agua de la fuente
+    // Fuente
     g.fillStyle(0x4aa3d4, 1);
     g.fillRect(596, 596, 88, 88);
 
-    // Borde del mundo
+    // Borde
     g.lineStyle(6, 0x25402c, 1);
     g.strokeRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
@@ -187,12 +237,13 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
 
-    this.statusText.setText(this.isHost ? "HOST — WASD para moverte" : "Conectado — WASD");
+    this.statusText.setText(
+      this.isHost
+        ? "HOST — WASD (Moverte) · N (Avanzar fila) · V (Votar) · C (Limpiar)"
+        : "Conectado — Comenta en TikTok para interactuar"
+    );
     this.statusText.setColor("#6bff9e");
 
-    // El proxy se aplica al estado RAÍZ y se navega la propiedad:
-    // `$(state).players.onAdd(...)`. Aplicarlo directo a la colección
-    // (`$(state.players).onAdd`) no tira error pero NUNCA dispara.
     const $ = getStateCallbacks(this.room);
 
     $(this.room.state).players.onAdd((player: PlayerState, avatarId: string) => {
@@ -200,8 +251,21 @@ export class WorldScene extends Phaser.Scene {
     });
 
     $(this.room.state).players.onRemove((_player: PlayerState, avatarId: string) => {
+      this.bubbleManager.removeBubble(avatarId);
       this.avatars.get(avatarId)?.container.destroy();
       this.avatars.delete(avatarId);
+    });
+
+    // Mensajes del servidor para burbujas efímeras
+    this.room.onMessage("bubble", (msg: BubbleMessage) => {
+      this.bubbleManager.showBubble(msg, (id) => {
+        const av = this.avatars.get(id);
+        return av ? { x: av.container.x, y: av.container.y } : undefined;
+      });
+    });
+
+    this.room.onMessage("clear_bubbles", () => {
+      this.bubbleManager.clearAll();
     });
   }
 
@@ -209,9 +273,6 @@ export class WorldScene extends Phaser.Scene {
     const isMine = !player.userId || player.isHost === this.isHost;
     const size = player.isHost ? 28 : 22;
 
-    // Respaldo: círculo del color de la persona con su inicial. Se ve mientras
-    // carga la foto, y queda para siempre si el usuario no tiene o falla la carga.
-    // Redondo igual que la foto: si fuera cuadrado, se vería el cambio al cargar.
     const body = this.add.circle(0, 0, size / 2, player.tint);
     body.setStrokeStyle(2, player.isHost ? 0xffffff : 0x1b2b1f, 0.9);
 
@@ -234,7 +295,14 @@ export class WorldScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    const container = this.add.container(player.x, player.y, [body, initial, label]);
+    const emoteBadge = this.add
+      .text(0, -size / 2 - 26, "", {
+        fontSize: "14px",
+      })
+      .setOrigin(0.5)
+      .setVisible(false);
+
+    const container = this.add.container(player.x, player.y, [body, initial, label, emoteBadge]);
     container.setDepth(player.y);
 
     const visual: AvatarVisual = {
@@ -242,14 +310,16 @@ export class WorldScene extends Phaser.Scene {
       body,
       label,
       initial,
+      emoteBadge,
       size,
       targetX: player.x,
       targetY: player.y,
+      emote: player.emote,
+      tint: player.tint,
     };
     this.avatars.set(avatarId, visual);
     this.requestPhoto(visual, avatarId, player.avatarUrl);
 
-    // La cámara sigue al host. Si no hay host conectado, sigue a tu propio avatar.
     if (player.isHost) {
       this.cameras.main.startFollow(container, true, 0.08, 0.08);
     } else if (isMine && !this.myAvatarId) {
@@ -261,18 +331,32 @@ export class WorldScene extends Phaser.Scene {
     $(player).onChange(() => {
       visual.targetX = player.x;
       visual.targetY = player.y;
-      if (label.text !== player.nickname && player.nickname) label.setText(player.nickname);
-      // La URL de TikTok viene firmada y vence; el servidor la refresca durante el live.
+      visual.emote = player.emote;
+
+      if (visual.tint !== player.tint) {
+        visual.tint = player.tint;
+        visual.body.setFillStyle(player.tint);
+      }
+
+      if (label.text !== player.nickname && player.nickname) {
+        label.setText(player.nickname);
+      }
+
+      // Emote visual badge
+      if (player.emote === Emote.DANCE) {
+        emoteBadge.setText("💃").setVisible(true);
+      } else if (player.emote === Emote.JUMP) {
+        emoteBadge.setText("🦘").setVisible(true);
+      } else if (player.emote === Emote.WAVE) {
+        emoteBadge.setText("👋").setVisible(true);
+      } else {
+        emoteBadge.setVisible(false);
+      }
+
       this.requestPhoto(visual, avatarId, player.avatarUrl);
     });
   }
 
-  /**
-   * Carga la foto de perfil y la pone sobre el cuadrado de respaldo.
-   *
-   * Si falla (URL vencida, sin conexión, usuario sin foto) no pasa nada: queda el
-   * cuadrado con la inicial. Nunca hay que dejar un avatar invisible.
-   */
   private requestPhoto(visual: AvatarVisual, avatarId: string, url: string) {
     if (!url || visual.requestedUrl === url || visual.photo) return;
     visual.requestedUrl = url;
@@ -285,8 +369,6 @@ export class WorldScene extends Phaser.Scene {
 
     this.load.image(key, url);
     this.load.once(`filecomplete-image-${key}`, () => this.attachPhoto(visual, key));
-    // Sin este handler, un 404 o una URL vencida tira un error suelto en consola
-    // por cada avatar y ensucia el log entero.
     this.load.once(`fileerror-image-${key}`, () => {
       visual.requestedUrl = undefined;
     });
@@ -299,11 +381,8 @@ export class WorldScene extends Phaser.Scene {
     const circleKey = makeCircularTexture(this, key);
     const photo = this.add.image(0, 0, circleKey).setDisplaySize(visual.size, visual.size);
     visual.photo = photo;
-    // Debajo del nombre para que el texto siga arriba de todo.
-    visual.container.addAt(photo, visual.container.length - 1);
+    visual.container.addAt(photo, visual.container.length - 2);
     visual.initial.setVisible(false);
-    // El aro del color de la persona queda asomando alrededor de la foto: sirve para
-    // reconocer a alguien de lejos, cuando la foto es un puntito de 22px.
     visual.body.setRadius(visual.size / 2 + 2);
   }
 
@@ -312,16 +391,48 @@ export class WorldScene extends Phaser.Scene {
   }
 
   update() {
-    // Interpolación hacia la posición autoritativa.
+    const hostPlayer = this.room ? this.getHostPlayer() : undefined;
+    const hostPos = hostPlayer
+      ? { x: hostPlayer.x, y: hostPlayer.y, dir: hostPlayer.dir }
+      : undefined;
+
+    // Interpolación y animaciones de avatar
     for (const visual of this.avatars.values()) {
       const c = visual.container;
       c.x += (visual.targetX - c.x) * LERP;
-      c.y += (visual.targetY - c.y) * LERP;
-      c.setDepth(c.y); // los de más abajo tapan a los de más arriba
+      let targetY = visual.targetY;
+
+      // Animaciones de Emotes
+      if (visual.emote === Emote.DANCE) {
+        c.rotation = Math.sin(this.time.now / 120) * 0.18;
+      } else if (visual.emote === Emote.JUMP) {
+        const hop = Math.abs(Math.sin(this.time.now / 130)) * 12;
+        targetY -= hop;
+        c.rotation = 0;
+      } else if (visual.emote === Emote.WAVE) {
+        c.rotation = Math.sin(this.time.now / 100) * 0.12;
+      } else {
+        c.rotation = 0;
+      }
+
+      c.y += (targetY - c.y) * LERP;
+      c.setDepth(c.y);
     }
 
-    if (this.crowdText && this.room) {
-      this.crowdText.setText(`👥 ${this.room.state.players.size} en la plaza`);
+    // Actualizar burbujas
+    this.bubbleManager.update((id) => {
+      const av = this.avatars.get(id);
+      return av ? { x: av.container.x, y: av.container.y } : undefined;
+    });
+
+    // Actualizar paneles de Fila y Votación
+    if (this.room) {
+      this.queuePanel.update(this.room.state.queue, hostPos);
+      this.votePanel.update(this.room.state.vote);
+
+      if (this.crowdText) {
+        this.crowdText.setText(`👥 ${this.room.state.players.size} en la plaza`);
+      }
     }
 
     if (!this.room || !this.keys) return;
@@ -333,11 +444,16 @@ export class WorldScene extends Phaser.Scene {
     if (this.keys.W?.isDown || this.keys.UP?.isDown) y -= 1;
     if (this.keys.S?.isDown || this.keys.DOWN?.isDown) y += 1;
 
-    // El servidor guarda la última intención y la aplica en su propio tick, así que
-    // hay que avisarle también cuando se sueltan las teclas (si no, sigue caminando solo).
-    // Y solo cuando cambia: mandar 60 mensajes por segundo por cliente no escala.
     if (x === this.lastIntent.x && y === this.lastIntent.y) return;
     this.lastIntent = { x, y };
     this.room.send("move", this.lastIntent);
+  }
+
+  private getHostPlayer(): PlayerState | undefined {
+    if (!this.room) return undefined;
+    for (const p of this.room.state.players.values()) {
+      if (p.isHost) return p;
+    }
+    return undefined;
   }
 }

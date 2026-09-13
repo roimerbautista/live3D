@@ -12,6 +12,7 @@
     "dev:server": "npm run build -w @live3d/shared && npm run dev -w @live3d/server",
     "dev:client": "npm run build -w @live3d/shared && npm run dev -w @live3d/client",
     "typecheck": "npm run build -w @live3d/shared && npm run typecheck -w @live3d/server && npm run typecheck -w @live3d/client",
+    "test": "npm run build -w @live3d/shared && npm run build -w @live3d/server && node --test packages/shared/dist/commands.test.js packages/shared/dist/moderation.test.js packages/server/dist/rooms/queue.test.js packages/server/dist/rooms/voting.test.js",
     "build": "npm run build -w @live3d/shared && npm run build -w @live3d/server && npm run build -w @live3d/client",
     "clean": "node -e \"for (const p of ['shared','server','client']) require('fs').rmSync('packages/'+p+'/dist',{recursive:true,force:true})\"",
     "tiktok:test": "npm run build -w @live3d/shared && npm run tiktok:test -w @live3d/server --"

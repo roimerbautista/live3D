@@ -78,30 +78,30 @@ Plan detallado de la fase siguiente: `docs/plan/fase-3.md`.
 funciona para el 100% de la gente al instante, sin instalar ni loguear nada.
 
 ### Comandos
-- [ ] `!ir <lugar>` — camina hasta un punto nombrado del mapa (plaza, fuente, banco, escenario).
-- [ ] `!seguirme` / `!parar` — te sigue a vos (con separación para que no se amontonen).
-- [ ] `!bailar`, `!saltar`, `!saludar` — animaciones de emote.
-- [ ] `!color <n>` / `!ropa <n>` — cambio rápido de skin, para que se distingan entre ellos.
-- [ ] `!fila` — se pone en la fila para hablar (abajo).
-- [ ] Parser tolerante: acentos, mayúsculas, `/` además de `!`, y errores de tipeo comunes.
+- [x] `!ir <lugar>` — camina hasta un punto nombrado del mapa (plaza, fuente, banco, escenario).
+- [x] `!seguirme` / `!parar` — te sigue a vos (con separación para que no se amontonen).
+- [x] `!bailar`, `!saltar`, `!saludar` — animaciones de emote.
+- [x] `!color <n>` / `!ropa <n>` — cambio rápido de skin, para que se distingan entre ellos.
+- [x] `!fila` — se pone en la fila para hablar (abajo).
+- [x] Parser tolerante: acentos, mayúsculas, `/` además de `!`, y errores de tipeo comunes.
 
 ### Burbujas por proximidad
-- [ ] El comentario aparece como burbuja sobre el avatar.
-- [ ] **Cuanto más cerca de mí, más grande la burbuja y más tiempo dura.** Los que están lejos
+- [x] El comentario aparece como burbuja sobre el avatar.
+- [x] **Cuanto más cerca de mí, más grande la burbuja y más tiempo dura.** Los que están lejos
       salen chiquitos. Esto convierte "acercarse a vos" en el objetivo natural de todos.
-- [ ] Filtro de groserías + truncado a ~60 caracteres.
+- [x] Filtro de groserías + truncado a ~60 caracteres.
 
 ### La fila para hablar
-- [ ] Marcas en el piso: una fila real hacia donde estoy parado.
-- [ ] El primero de la fila tiene su comentario **en grande, fijo en pantalla**, con su @ y su foto.
-- [ ] `!siguiente` (solo host) avanza la fila. Timer opcional de 30 s por persona.
-- [ ] Resuelve el problema número uno de todo live: el chat que pasa volando.
+- [x] Marcas en el piso: una fila real hacia donde estoy parado.
+- [x] El primero de la fila tiene su comentario **en grande, fijo en pantalla**, con su @ y su foto.
+- [x] `!siguiente` (solo host) avanza la fila. Timer opcional de 30 s por persona.
+- [x] Resuelve el problema número uno de todo live: el chat que pasa volando.
 
 ### Votación caminando
-- [ ] Comando de host: `!votar SI=plaza NO=parque` pinta dos zonas en el mapa.
-- [ ] La gente camina a la zona que elige (`!ir plaza`); el contador se actualiza en vivo.
-- [ ] A los 30 s se cierra y se muestra el resultado en grande.
-- [ ] Es visual, instantáneo, y no necesita absolutamente nada del espectador.
+- [x] Comando de host: `!votar SI=plaza NO=parque` pinta dos zonas en el mapa.
+- [x] La gente camina a la zona que elige (`!ir plaza`); el contador se actualiza en vivo.
+- [x] A los 30 s se cierra y se muestra el resultado en grande.
+- [x] Es visual, instantáneo, y no necesita absolutamente nada del espectador.
 
 **Aceptación:** un live de 30 minutos donde la gente baila, hace la fila, me habla y vota,
 y yo no toqué nada más que el micrófono y las teclas de movimiento.

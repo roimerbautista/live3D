@@ -1,7 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
 import { Room, Client, StepContext } from "colyseus";
 import { liveBus } from "../live-bus.js";
 import {
   Behavior,
+  Emote,
   HOST_SPEED,
   MoveIntent,
   PLACES,
@@ -14,22 +17,26 @@ import {
   WORLD_PADDING,
   WORLD_WIDTH,
   WorldState,
+  filterProfanity,
+  truncateText,
+  parseCommand,
+  type BubbleMessage,
   type LiveEvent,
 } from "@live3d/shared";
+import { QueueManager } from "./queue.js";
+import { VotingManager } from "./voting.js";
 
 /** Radio del avatar para la colisión. */
 const AVATAR_RADIUS = 11;
 
 /** Distancia mínima entre avatares antes de que se empujen. */
 const PERSONAL_SPACE = 34;
-/**
- * Píxeles de corrección por tick. Tiene que competir contra la caminata
- * (WALK_SPEED/TICK_RATE = 6.5 px por tick): más bajo y se atraviesan igual mientras
- * caminan. Más alto que esto y se ve como temblor.
- */
 const SEPARATION_STRENGTH = 4;
-/** Lado de la celda de la grilla espacial. Cerca de PERSONAL_SPACE es lo óptimo. */
 const SEPARATION_CELL = 32;
+
+/** Distancia ideal a la que te sigue la gente cuando usa !seguirme */
+const FOLLOW_MIN_DISTANCE = 40;
+const FOLLOW_MAX_DISTANCE = 90;
 
 /** Sin eventos por este tiempo, el avatar se va. Configurable por .env. */
 const DEFAULT_IDLE_MINUTES = 10;
@@ -52,6 +59,12 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   private sessionToAvatar = new Map<string, string>();
   private brains = new Map<string, WanderBrain>();
 
+  private queueManager = new QueueManager();
+  private votingManager = new VotingManager();
+
+  private bannedWords: string[] = [];
+  private bannedUsers = new Set<string>();
+
   private idleMs = DEFAULT_IDLE_MINUTES * 60_000;
   private unsubscribeLive?: () => void;
 
@@ -61,6 +74,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     const configured = Number(process.env.IDLE_DESPAWN_MINUTES);
     if (Number.isFinite(configured) && configured > 0) this.idleMs = configured * 60_000;
 
+    this.loadBannedWords();
+
     console.log("room created: WorldRoom initialized");
 
     this.onMessage("move", (client, data: MoveIntent) => {
@@ -69,11 +84,55 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       this.intents.set(avatarId, { x: clampAxis(data?.x), y: clampAxis(data?.y) });
     });
 
+    // Atajos de control para el Host desde el teclado de la vista de juego
+    this.onMessage("host_next", (client) => {
+      if (this.isHostClient(client.sessionId)) {
+        this.queueManager.advanceQueue(this.state, this.state.players);
+      }
+    });
+
+    this.onMessage("host_vote", (client, payload: any) => {
+      if (this.isHostClient(client.sessionId)) {
+        const question = payload?.question || "¿Qué hacemos?";
+        const labelA = payload?.labelA || "Plaza";
+        const placeA = payload?.placeA || "fuente";
+        const labelB = payload?.labelB || "Escenario";
+        const placeB = payload?.placeB || "escenario";
+        this.votingManager.startVote(this.state, question, labelA, placeA, labelB, placeB, 30);
+      }
+    });
+
+    this.onMessage("host_clear", (client) => {
+      if (this.isHostClient(client.sessionId)) {
+        this.broadcast("clear_bubbles");
+      }
+    });
+
     this.setFixedTimestep((ctx) => this.update(ctx), TICK_RATE);
     this.clock.setInterval(() => this.despawnIdle(), 30_000);
 
     // Acá es donde el live se vuelve mundo.
     this.unsubscribeLive = liveBus.subscribe((event) => this.handleLiveEvent(event));
+  }
+
+  private loadBannedWords(): void {
+    try {
+      const wordsPath = path.resolve(process.cwd(), "../../config/palabras.json");
+      if (fs.existsSync(wordsPath)) {
+        const content = fs.readFileSync(wordsPath, "utf-8");
+        this.bannedWords = JSON.parse(content);
+      }
+    } catch {
+      // Fallback a lista básica de shared si el archivo no está
+      this.bannedWords = [];
+    }
+  }
+
+  private isHostClient(sessionId: string): boolean {
+    const avatarId = this.sessionToAvatar.get(sessionId);
+    if (!avatarId) return false;
+    const player = this.state.players.get(avatarId);
+    return player?.isHost === true;
   }
 
   // ---------------------------------------------------------------- eventos de TikTok
@@ -84,6 +143,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
    */
   handleLiveEvent(event: LiveEvent): void {
     if (!event.userId) return;
+    if (this.bannedUsers.has(event.userId)) return;
 
     const avatarId = `tt_${event.userId}`;
     let player = this.state.players.get(avatarId);
@@ -96,15 +156,175 @@ export class WorldRoom extends Room<{ state: WorldState }> {
         avatarUrl: event.avatarUrl,
       });
     } else {
-      // Se pudo cambiar el @handle o el nombre: la clave sigue siendo el userId.
       if (event.uniqueId && player.uniqueId !== event.uniqueId) player.uniqueId = event.uniqueId;
       if (event.nickname && player.nickname !== event.nickname) player.nickname = event.nickname;
-      // La URL de la foto viene firmada y vence: refrescarla mientras dure el live.
       if (event.avatarUrl && player.avatarUrl !== event.avatarUrl) player.avatarUrl = event.avatarUrl;
     }
 
     const brain = this.brains.get(avatarId);
     if (brain) brain.lastSeen = Date.now();
+
+    // Procesar comentarios
+    if (event.type === "chat" && typeof event.payload?.comment === "string") {
+      this.processChatMessage(avatarId, player, event.payload.comment, event.userId);
+    }
+  }
+
+  private processChatMessage(
+    avatarId: string,
+    player: PlayerState,
+    rawComment: string,
+    userId: string
+  ): void {
+    const isHostComment =
+      userId === process.env.HOST_TIKTOK_USER_ID ||
+      (process.env.HOST_TIKTOK_USER_ID && userId.includes(process.env.HOST_TIKTOK_USER_ID)) ||
+      player.isHost;
+
+    const command = parseCommand(rawComment, !!isHostComment);
+
+    if (command) {
+      this.executeCommand(avatarId, player, command, rawComment);
+      return;
+    }
+
+    // No es comando: es chat normal para burbujas
+    const moderated = filterProfanity(rawComment, this.bannedWords);
+    const cleanText = truncateText(moderated.clean, 60);
+    if (!cleanText) return;
+
+    // Si está en la fila y es el orador principal, actualizar su panel
+    if (this.state.queue.speakingId === avatarId) {
+      this.state.queue.speakingText = cleanText;
+    }
+
+    // Calcular tamaño y duración según la distancia al host
+    const host = this.findHostPlayer();
+    let size: "s" | "m" | "l" = "m";
+    let ms = 5000;
+
+    if (host) {
+      const dist = Math.hypot(player.x - host.x, player.y - host.y);
+      if (dist < 120) {
+        size = "l";
+        ms = 8000;
+      } else if (dist <= 320) {
+        size = "m";
+        ms = 5000;
+      } else {
+        size = "s";
+        ms = 3000;
+      }
+    }
+
+    const bubbleMsg: BubbleMessage = {
+      avatarId,
+      nickname: player.nickname || player.uniqueId,
+      text: cleanText,
+      size,
+      ms,
+    };
+
+    this.broadcast("bubble", bubbleMsg);
+  }
+
+  private executeCommand(
+    avatarId: string,
+    player: PlayerState,
+    command: ReturnType<typeof parseCommand>,
+    rawComment: string
+  ): void {
+    if (!command) return;
+
+    const now = Date.now();
+
+    switch (command.type) {
+      case "ir": {
+        const target = PLACES.find((p) => p.id === command.placeId) || PLACES[0]!;
+        player.behavior = Behavior.GOTO;
+        player.targetPlace = target.id;
+        const brain = this.brains.get(avatarId);
+        if (brain) {
+          const spot = randomPointIn(target.x, target.y, Math.min(target.radius, 40));
+          brain.targetX = spot.x;
+          brain.targetY = spot.y;
+          brain.pauseUntil = 0;
+        }
+        break;
+      }
+
+      case "seguirme": {
+        player.behavior = Behavior.FOLLOW_HOST;
+        player.targetPlace = "";
+        break;
+      }
+
+      case "parar": {
+        player.behavior = Behavior.WANDER;
+        player.targetPlace = "";
+        const brain = this.brains.get(avatarId);
+        if (brain) brain.pauseUntil = now + 4000;
+        break;
+      }
+
+      case "bailar": {
+        player.emote = Emote.DANCE;
+        player.emoteUntil = now + 6000;
+        break;
+      }
+
+      case "saltar": {
+        player.emote = Emote.JUMP;
+        player.emoteUntil = now + 4000;
+        break;
+      }
+
+      case "saludar": {
+        player.emote = Emote.WAVE;
+        player.emoteUntil = now + 4000;
+        break;
+      }
+
+      case "color": {
+        player.tint = command.color;
+        break;
+      }
+
+      case "fila": {
+        this.queueManager.addToQueue(this.state, avatarId, player, truncateText(rawComment, 60));
+        break;
+      }
+
+      case "siguiente": {
+        this.queueManager.advanceQueue(this.state, this.state.players);
+        break;
+      }
+
+      case "votar": {
+        this.votingManager.startVote(
+          this.state,
+          command.question,
+          command.labelA,
+          command.placeA,
+          command.labelB,
+          command.placeB,
+          command.durationSec
+        );
+        break;
+      }
+
+      case "limpiar": {
+        this.broadcast("clear_bubbles");
+        break;
+      }
+    }
+  }
+
+  private findHostPlayer(): PlayerState | undefined {
+    for (const player of this.state.players.values()) {
+      if (player.isHost) return player;
+    }
+    return undefined;
   }
 
   private spawnAvatar(
@@ -145,6 +365,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       if (!player || player.isHost || player.controlled) continue;
       if (brain.lastSeen > cutoff) continue;
 
+      this.queueManager.removeFromQueue(this.state, avatarId, this.state.players);
       this.state.players.delete(avatarId);
       this.brains.delete(avatarId);
       this.intents.delete(avatarId);
@@ -158,12 +379,48 @@ export class WorldRoom extends Room<{ state: WorldState }> {
 
   private update({ dt }: StepContext) {
     const now = Date.now();
+    const host = this.findHostPlayer();
+
+    // Actualizar oradores de fila y votaciones activas
+    this.queueManager.tick(this.state, this.state.players, now);
+    this.votingManager.tick(this.state, this.state.players, now);
 
     for (const [avatarId, player] of this.state.players) {
+      // Limpiar emotes expirados
+      if (player.emote !== Emote.NONE && player.emoteUntil > 0 && now >= player.emoteUntil) {
+        player.emote = Emote.NONE;
+        player.emoteUntil = 0;
+      }
+
       if (player.controlled) {
         this.stepControlled(avatarId, player, dt);
       } else {
-        this.stepWander(avatarId, player, dt, now);
+        switch (player.behavior) {
+          case Behavior.FOLLOW_HOST:
+            if (host && host !== player) {
+              this.stepFollowHost(avatarId, player, dt, host);
+            } else {
+              this.stepWander(avatarId, player, dt, now);
+            }
+            break;
+
+          case Behavior.GOTO:
+            this.stepGoto(avatarId, player, dt, now);
+            break;
+
+          case Behavior.IN_QUEUE:
+            if (host) {
+              this.stepInQueue(avatarId, player, dt, host);
+            } else {
+              this.stepWander(avatarId, player, dt, now);
+            }
+            break;
+
+          case Behavior.WANDER:
+          default:
+            this.stepWander(avatarId, player, dt, now);
+            break;
+        }
       }
     }
 
@@ -171,13 +428,78 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   }
 
   /**
+   * IA para seguir al host manteniendo distancia y sin apelotonarse.
+   */
+  private stepFollowHost(avatarId: string, player: PlayerState, dt: number, host: PlayerState): void {
+    const dx = host.x - player.x;
+    const dy = host.y - player.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist < FOLLOW_MIN_DISTANCE) {
+      player.moving = false;
+      return;
+    }
+
+    // Se mueve hacia el host si está más lejos que el radio mínimo
+    const speed = dist > FOLLOW_MAX_DISTANCE ? HOST_SPEED : WALK_SPEED;
+    this.moveBy(player, (dx / dist) * speed * dt, (dy / dist) * speed * dt);
+    player.moving = true;
+  }
+
+  /**
+   * IA para caminar hacia un lugar específico (!ir <lugar>).
+   */
+  private stepGoto(avatarId: string, player: PlayerState, dt: number, now: number): void {
+    const brain = this.brains.get(avatarId);
+    if (!brain) return;
+
+    const dx = brain.targetX - player.x;
+    const dy = brain.targetY - player.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist < 12) {
+      // Llegó a su destino: pasa a pasear cerca de esa zona
+      player.behavior = Behavior.WANDER;
+      brain.pauseUntil = now + randomInt(2000, 5000);
+      player.moving = false;
+      return;
+    }
+
+    this.moveBy(player, (dx / dist) * WALK_SPEED * dt, (dy / dist) * WALK_SPEED * dt);
+    player.moving = true;
+  }
+
+  /**
+   * IA para acomodarse en su posición de la fila frente al host.
+   */
+  private stepInQueue(avatarId: string, player: PlayerState, dt: number, host: PlayerState): void {
+    const targetPos = this.queueManager.getQueueSlotPosition(
+      player.queuePos,
+      host.x,
+      host.y,
+      host.dir
+    );
+
+    const dx = targetPos.x - player.x;
+    const dy = targetPos.y - player.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist < 6) {
+      player.moving = false;
+      // Orientarse hacia el host
+      const toHostX = host.x - player.x;
+      const toHostY = host.y - player.y;
+      if (Math.abs(toHostX) > Math.abs(toHostY)) player.dir = toHostX < 0 ? 1 : 2;
+      else player.dir = toHostY < 0 ? 3 : 0;
+      return;
+    }
+
+    this.moveBy(player, (dx / dist) * WALK_SPEED * dt, (dy / dist) * WALK_SPEED * dt);
+    player.moving = true;
+  }
+
+  /**
    * Empuja suavemente a los avatares que quedaron encima de otro.
-   *
-   * Sin esto se apilan en el mismo punto y los nombres se superponen hasta ser
-   * ilegibles — que es justo lo que se ve en pantalla en el live.
-   *
-   * Va por grilla espacial: comparar todos contra todos serían 62.500 pares por tick
-   * con 250 avatares. Así solo se comparan los que están en celdas vecinas.
    */
   private separate(): void {
     const grid = new Map<string, PlayerState[]>();
@@ -208,7 +530,6 @@ export class WorldRoom extends Room<{ state: WorldState }> {
             const distSq = dx * dx + dy * dy;
             if (distSq >= PERSONAL_SPACE * PERSONAL_SPACE) continue;
 
-            // Exactamente encima: los desempatamos con un empujón al azar.
             if (distSq < 0.01) {
               const angle = Math.random() * Math.PI * 2;
               pushX += Math.cos(angle);
@@ -225,7 +546,6 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       }
 
       if (pushX === 0 && pushY === 0) continue;
-      // El host no se deja empujar: si no, la multitud lo corre de donde se paró.
       if (player.isHost) continue;
 
       const nextX = clamp(player.x + pushX * SEPARATION_STRENGTH, WORLD_PADDING, WORLD_WIDTH - WORLD_PADDING);
@@ -263,7 +583,6 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     const dist = Math.hypot(dx, dy);
 
     if (dist < 6) {
-      // Llegó: se queda un rato mirando y después elige otro lado.
       Object.assign(brain, pickWanderTarget());
       brain.pauseUntil = now + randomInt(1500, 6000);
       player.moving = false;
@@ -275,8 +594,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   }
 
   /**
-   * Mueve con colisión por eje: si el eje X choca, el avatar todavía puede deslizarse
-   * por Y. Sin esto se quedan trabados contra las esquinas para siempre.
+   * Mueve con colisión por eje.
    */
   private moveBy(player: PlayerState, dx: number, dy: number): void {
     const nextX = clamp(player.x + dx, WORLD_PADDING, WORLD_WIDTH - WORLD_PADDING);
@@ -295,7 +613,6 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     const isHost = isHostToken(options?.token);
     const avatarId = isHost ? "host" : `web_${client.sessionId}`;
 
-    // Si el host recarga la página, reusamos su avatar en vez de dejar un fantasma.
     let player = this.state.players.get(avatarId);
     if (!player) {
       player = this.spawnAvatar(avatarId, {
@@ -329,9 +646,9 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     const player = this.state.players.get(avatarId);
     if (!player) return;
 
+    this.queueManager.removeFromQueue(this.state, avatarId, this.state.players);
+
     if (player.userId && !player.isHost) {
-      // Es un espectador de TikTok que estaba jugando desde la web: vuelve a ser NPC
-      // en vez de desaparecer de golpe del mundo.
       player.controlled = false;
       player.behavior = Behavior.WANDER;
       const brain = this.brains.get(avatarId);
@@ -384,11 +701,6 @@ function randomPointIn(cx: number, cy: number, radius: number) {
   };
 }
 
-/**
- * Color estable derivado del userId: la misma persona siempre es del mismo color,
- * en este live y en el de la semana que viene. Tonos pastel para que el nombre
- * blanco se lea encima.
- */
 function colorFromId(id: string): number {
   let hash = 0;
   for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) | 0;
@@ -406,10 +718,6 @@ function hslToHex(h: number, s: number, l: number): number {
   return (to255(f(0)) << 16) | (to255(f(8)) << 8) | to255(f(4));
 }
 
-/**
- * Sin el chequeo de token vacío, con HOST_TOKEN sin definir en el .env
- * `undefined === undefined` da true y TODOS entran como host.
- */
 function isHostToken(token: unknown): boolean {
   const expected = process.env.HOST_TOKEN;
   if (!expected || typeof token !== "string" || token.length === 0) return false;

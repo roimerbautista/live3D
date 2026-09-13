@@ -1,12 +1,23 @@
 import { Schema, type } from "@colyseus/schema";
 
-/** Qué está haciendo el avatar. El cliente lo usa para elegir la animación. */
+/** Qué está haciendo el avatar. El cliente lo usa para elegir la animación y el servidor para la IA. */
 export const Behavior = {
   IDLE: 0,
   WANDER: 1,
   GOTO: 2,
   FOLLOW_HOST: 3,
+  IN_QUEUE: 4,
 } as const;
+export type BehaviorType = (typeof Behavior)[keyof typeof Behavior];
+
+/** Emotes y animaciones especiales. */
+export const Emote = {
+  NONE: 0,
+  DANCE: 1,
+  JUMP: 2,
+  WAVE: 3,
+} as const;
+export type EmoteType = (typeof Emote)[keyof typeof Emote];
 
 export class PlayerState extends Schema {
   /** Clave en `state.players`. Para espectadores es `tt_<userId>`; para el host, `host`. */
@@ -34,7 +45,20 @@ export class PlayerState extends Schema {
   @type("boolean") controlled: boolean = false;
   @type("uint8") behavior: number = Behavior.IDLE;
 
-  /** Color del avatar, derivado del userId para que cada persona se reconozca. */
+  /** Emote actual y timestamp hasta el que dura (epoch ms). */
+  @type("uint8") emote: number = Emote.NONE;
+  @type("number") emoteUntil: number = 0;
+
+  /** Posición en la fila para hablar: -1 = no está en fila, 0 = hablando, 1..N = esperando. */
+  @type("int16") queuePos: number = -1;
+
+  /** Zona de votación en la que está parado: "" | "a" | "b". */
+  @type("string") voteZone: string = "";
+
+  /** Destino nombrado hacia donde camina (id de PLACES). */
+  @type("string") targetPlace: string = "";
+
+  /** Color del avatar, derivado del userId o personalizado con !color. */
   @type("uint32") tint: number = 0xffffff;
 
   @type("string") zone: string = "plaza";
