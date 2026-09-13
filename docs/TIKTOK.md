@@ -38,30 +38,51 @@ Opciones útiles del constructor: `signApiKey`, `session`, `authenticateWs`, `pr
 `fetchRoomInfoOnConnect`, `enableExtendedGiftInfo`, `clientPresets`, `webClientOptions`,
 `wsClientOptions`.
 
-### Campos del usuario
+### ⚠️ El README de la librería documenta campos que la v2 NO emite
 
-```ts
-user: { uniqueId: string; userId: string; nickname: string; displayId?: string }
-```
+Esto costó tiempo, así que queda anotado. El README muestra `user.uniqueId`, `likeCount`,
+`totalLikeCount` y `repeatEnd: boolean`. **Esa es la forma vieja**, que hoy solo existe en el
+export `tiktok-live-connector/legacy`. La v2 emite los mensajes **protobuf crudos**, sin decorar.
 
-**Usar `userId` como clave primaria.** El `uniqueId` (el @handle) lo puede cambiar la persona
-y perderías su progreso. Guardá los dos y actualizá el `uniqueId` cuando cambie.
+Verificado leyendo `tiktok-live-proto/v3`:
+
+| Lo que dice el README | Lo que realmente llega (v2) |
+|---|---|
+| `user.userId` | `user.id` |
+| `user.uniqueId` | `user.displayId` |
+| `user.profilePictureUrl` | `user.avatarThumb.urlList[0]` |
+| `likeCount` / `totalLikeCount` | `count` / `total` (¡`total` es string!) |
+| `repeatEnd: boolean` | `repeatEnd: number` (0 / 1) |
+| `giftDetails.giftType` | `gift.type` |
+| `giftDetails.giftName` | `gift.name` |
+| `extendedGiftInfo.cost` | `gift.diamondCount` |
+| — | `follow`/`share` traen `followCount`, `shareType`, `action` |
+
+Todo esto está encapsulado en `packages/server/src/tiktok/live-source.ts`: el resto del proyecto
+solo ve el tipo `LiveEvent` normalizado. Si TikTok vuelve a cambiar algo, se toca un solo archivo.
+
+**Usar `user.id` como clave primaria.** El `displayId` (el @handle) lo puede cambiar la persona
+y perderías su progreso. Guardá los dos y actualizá el handle cuando cambie.
+
+### Otro detalle de tipos
+
+Los tipos de la librería **no resuelven bajo `moduleResolution: NodeNext`**: la clase hereda de
+`TypedEventEmitter`, de `typed-emitter`, un paquete solo-tipos cuyo `main` apunta a un `types.js`
+que no viene en el tarball. Para TypeScript, `connection.on` no existe — aunque en runtime anda
+perfecto. Hay un cast acotado en el borde (`WebcastEmitter`) en vez de `as any` desparramado.
 
 ## Gifts: el problema de los streaks
 
 Los gifts baratos son "combinables": TikTok emite un evento por cada repetición.
 
 ```ts
-conn.on(WebcastEvent.GIFT, d => {
-  const esCombinable = d.giftDetails?.giftType === 1;
-  if (esCombinable && !d.repeatEnd) return;   // streak en curso: ignorar
-  const cantidad = d.repeatCount ?? 1;
-  const monedas  = (d.extendedGiftInfo?.cost ?? 0) * cantidad;
-  // recién acá se acredita
-});
+const esCombinable = gift?.type === 1;
+if (esCombinable && !repeatEnd) return;          // streak en curso: ignorar
+const monedas = gift.diamondCount * repeatCount; // recién acá se acredita
 ```
 
 Si no se filtra, un combo de 20 rosas otorga 20 veces la recompensa completa.
+Está cubierto por un test: "combo de 20 rosas emite 1 sola vez".
 
 ## Sign server (Euler Stream) — la dependencia oculta
 

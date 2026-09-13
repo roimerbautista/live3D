@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { Client, Room, getStateCallbacks } from "@colyseus/sdk";
-import type { PlayerState, WorldState } from "@live3d/shared";
+import type { MoveIntent, PlayerState, WorldState } from "@live3d/shared";
 
 interface PlayerVisual {
   container: Phaser.GameObjects.Container;
@@ -23,6 +23,7 @@ export class WorldScene extends Phaser.Scene {
     right?: Phaser.Input.Keyboard.Key;
   };
   private statusText!: Phaser.GameObjects.Text;
+  private lastIntent: MoveIntent = { x: 0, y: 0 };
 
   constructor() {
     super("WorldScene");
@@ -79,9 +80,12 @@ export class WorldScene extends Phaser.Scene {
       this.statusText.setText(`Conectado al servidor (${this.room.roomId})`);
       this.statusText.setColor("#00ff66");
 
+      // El proxy se aplica al estado RAÍZ y se navega la propiedad:
+      // `$(state).players.onAdd(...)`. Aplicarlo directo a la colección
+      // (`$(state.players).onAdd`) no tira error pero NUNCA dispara.
       const $ = getStateCallbacks(this.room);
 
-      $(this.room.state.players).onAdd((player: PlayerState, sessionId: string) => {
+      $(this.room.state).players.onAdd((player: PlayerState, sessionId: string) => {
         const isMe = sessionId === this.room?.sessionId;
         const color = isMe ? 0x00d26a : 0x3b82f6;
 
@@ -107,7 +111,7 @@ export class WorldScene extends Phaser.Scene {
         });
       });
 
-      $(this.room.state.players).onRemove((_player: PlayerState, sessionId: string) => {
+      $(this.room.state).players.onRemove((_player: PlayerState, sessionId: string) => {
         const visual = this.playerVisuals.get(sessionId);
         if (visual) {
           visual.container.destroy();
@@ -132,8 +136,12 @@ export class WorldScene extends Phaser.Scene {
     if (this.cursors.W.isDown || this.cursors.up?.isDown) dirY -= 1;
     if (this.cursors.S.isDown || this.cursors.down?.isDown) dirY += 1;
 
-    if (dirX !== 0 || dirY !== 0) {
-      this.room.send("move", { x: dirX, y: dirY });
-    }
+    // El servidor guarda la última intención y la aplica en su propio tick, así que
+    // hay que avisarle también cuando se sueltan las teclas (si no, sigue caminando solo).
+    // Y solo cuando cambia: mandar 60 mensajes por segundo por cliente no escala.
+    if (dirX === this.lastIntent.x && dirY === this.lastIntent.y) return;
+
+    this.lastIntent = { x: dirX, y: dirY };
+    this.room.send("move", this.lastIntent);
   }
 }

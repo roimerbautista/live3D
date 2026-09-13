@@ -7,18 +7,20 @@
     "dev": "tsx watch --env-file=../../.env src/index.ts",
     "build": "tsc",
     "start": "node --env-file=../../.env dist/index.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "tiktok:test": "tsx --env-file=../../.env src/tiktok/cli.ts"
   },
   "dependencies": {
     "@colyseus/ws-transport": "^0.18.2",
     "@live3d/shared": "*",
     "colyseus": "^0.18.5",
     "cors": "^2.8.5",
-    "express": "^4.21.2"
+    "express": "^5.1.0",
+    "tiktok-live-connector": "^2.4.4"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
-    "@types/express": "^5.0.0",
+    "@types/express": "^5.0.6",
     "@types/node": "^22.13.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.0"

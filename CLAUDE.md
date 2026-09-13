@@ -33,15 +33,22 @@ docs/         plan, arquitectura, GDD, notas de API
 ```
 
 ## Comandos
-> Aún no existen: se crean en Fase 0. Mantener esta lista sincronizada.
+> Mantener esta lista sincronizada con los `scripts` del `package.json` raíz.
 ```
-npm run dev          # server + client en paralelo
+npm run dev          # shared (watch) + server :2567 + client :5173
 npm run dev:server
 npm run dev:client
-npm run tiktok:test  # conecta al live y logea eventos crudos por consola
 npm run typecheck
-npm run test
+npm run build
+npm run clean        # borra los dist de los 3 paquetes
+npm run tiktok:test               # simulador: eventos falsos por consola
+npm run tiktok:test -- @usuario   # live real
+npm run tiktok:test -- --raw      # además vuelca el objeto crudo
 ```
+
+**`@live3d/shared` se consume compilado** (`dist/`), no desde `src/`. Por eso `dev` lo compila
+antes de arrancar (`predev`) y lo deja en watch, y `build`/`typecheck` lo construyen primero.
+Si aparece `Cannot find module '@live3d/shared'`, corré `npm run build -w @live3d/shared`.
 
 ## Reglas de trabajo
 - **El servidor es la única fuente de verdad.** El cliente nunca decide plata, colisión con
@@ -68,3 +75,13 @@ npm run test
 - Las URLs de avatar de TikTok expiran y son de CDN. No guardarlas como fuente de verdad:
   descargar/cachear o generar un avatar pixelado determinístico desde el `userId`.
 - Phaser 4 ≠ Phaser 3. Los tutoriales viejos usan pipelines v3 que ya no existen.
+- **Las variables `VITE_*` salen del `.env` de la raíz**, no de `packages/client/`. Eso lo
+  habilita `envDir` en `vite.config.ts`: sin eso quedan `undefined` en silencio y el cliente
+  cae al fallback de localhost incluso en producción.
+- **El movimiento se aplica en el tick fijo del servidor (20 Hz), nunca al recibir el mensaje.**
+  Aplicarlo por mensaje ata la velocidad a los FPS del cliente. El cliente manda la intención
+  solo cuando cambia, incluido el `{x:0,y:0}` al soltar la tecla.
+- Colyseus 0.18: usar `this.state = ...` y `setFixedTimestep(cb, hz)`. `setState()` y
+  `setSimulationInterval()` están deprecados.
+- Cualquier comparación contra un secreto del `.env` tiene que rechazar el valor vacío primero:
+  con la variable sin definir, `undefined === undefined` da `true` y todos entran como host.

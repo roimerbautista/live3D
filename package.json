@@ -7,11 +7,17 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "concurrently -k -n \"server,client\" -c \"blue.bold,magenta.bold\" \"npm run dev -w @live3d/server\" \"npm run dev -w @live3d/client\"",
-    "dev:server": "npm run dev -w @live3d/server",
-    "dev:client": "npm run dev -w @live3d/client",
-    "typecheck": "npm run typecheck --workspaces",
-    "build": "npm run build --workspaces"
+    "predev": "npm run build -w @live3d/shared",
+    "dev": "concurrently -k -n \"shared,server,client\" -c \"gray.bold,blue.bold,magenta.bold\" \"npm run dev -w @live3d/shared\" \"npm run dev -w @live3d/server\" \"npm run dev -w @live3d/client\"",
+    "dev:server": "npm run build -w @live3d/shared && npm run dev -w @live3d/server",
+    "dev:client": "npm run build -w @live3d/shared && npm run dev -w @live3d/client",
+    "typecheck": "npm run build -w @live3d/shared && npm run typecheck -w @live3d/server && npm run typecheck -w @live3d/client",
+    "build": "npm run build -w @live3d/shared && npm run build -w @live3d/server && npm run build -w @live3d/client",
+    "clean": "node -e \"for (const p of ['shared','server','client']) require('fs').rmSync('packages/'+p+'/dist',{recursive:true,force:true})\"",
+    "tiktok:test": "npm run build -w @live3d/shared && npm run tiktok:test -w @live3d/server --"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

@@ -30,14 +30,14 @@ servidor Colyseus loguea "room created".
 
 ## Fase 1 — Ingest de TikTok + simulador (2–3 días)
 
-- [ ] `packages/server/src/tiktok/ingest.ts`: wrapper sobre `TikTokLiveConnection`.
-- [ ] Normalizar todo a un tipo propio en `shared`:
+- [x] `packages/server/src/tiktok/ingest.ts`: wrapper sobre `TikTokLiveConnection`.
+- [x] Normalizar todo a un tipo propio en `shared`:
       `{ type, userId, uniqueId, nickname, avatarUrl, payload, ts }`
       con `type: chat | join | like | follow | share | gift`.
-- [ ] Reconexión con **backoff exponencial** (3s → 60s máx). Cada reconexión gasta cuota del
+- [x] Reconexión con **backoff exponencial** (3s → 60s máx). Cada reconexión gasta cuota del
       sign server: sin backoff te quedás sin tier gratis en minutos.
-- [ ] `npm run tiktok:test -- @usuario` imprime los eventos normalizados por consola.
-- [ ] **Simulador** `fake-ingest.ts` con la misma interfaz: usuarios random comentando, ritmo
+- [x] `npm run tiktok:test -- @usuario` imprime los eventos normalizados por consola.
+- [x] **Simulador** `fake-ingest.ts` con la misma interfaz: usuarios random comentando, ritmo
       configurable, y modo "tormenta" (500 eventos/s) para probar carga.
       Switch por `.env`: `TIKTOK_SOURCE=live|fake`.
 
