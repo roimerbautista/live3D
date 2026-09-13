@@ -20,6 +20,8 @@ import { VotePanel } from "../ui/VotePanel.js";
 
 interface AvatarVisual {
   container: Phaser.GameObjects.Container;
+  /** Elipse en el piso. Sin esto los avatares parecen calcomanias pegadas al fondo. */
+  shadow: Phaser.GameObjects.Ellipse;
   body: Phaser.GameObjects.Arc;
   label: Phaser.GameObjects.Text;
   initial: Phaser.GameObjects.Text;
@@ -203,193 +205,157 @@ export class WorldScene extends Phaser.Scene {
    * siguen siendo exactamente los mismos que colisiona el servidor: cambia como se
    * ven, no donde estan.
    */
+  /**
+   * Dibuja la plaza en un canvas 2D y la registra como una textura.
+   *
+   * No usa Graphics ni RenderTexture: con ~1500 operaciones de dibujo, el Graphics
+   * de Phaser 4 no llego a renderizar, y `RenderTexture.draw()` de un Graphics suelto
+   * tampoco pinto nada (quedaba el fondo pelado con los avatares encima). Canvas 2D
+   * es el mismo camino que ya se usa para recortar las fotos redondas, y funciona.
+   *
+   * Estilo limpio con sombras, no pixel art: los avatares son fotos redondas de
+   * TikTok y el pixel art de 16px al lado se ve como dos juegos pegados con cinta.
+   */
   private drawPlaza() {
-    const g = this.add.graphics().setDepth(-20);
-    const rnd = new Phaser.Math.RandomDataGenerator(["live3d-plaza"]);
+    const KEY = "plaza";
 
-    // --- Pasto: tres tonos en parches irregulares. El damero anterior se leia como
-    // un mantel; esto parece cesped.
-    g.fillStyle(0x2f6b3f, 1);
-    g.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-
-    for (const [tono, cantidad, radio] of [
-      [0x35764a, 260, 90],
-      [0x3c8152, 180, 60],
-    ] as const) {
-      g.fillStyle(tono, 1);
-      for (let i = 0; i < cantidad; i++) {
-        g.fillCircle(rnd.between(0, WORLD_WIDTH), rnd.between(0, WORLD_HEIGHT), rnd.between(20, radio));
+    if (!this.textures.exists(KEY)) {
+      const canvas = document.createElement("canvas");
+      canvas.width = WORLD_WIDTH;
+      canvas.height = WORLD_HEIGHT;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        this.paintPlaza(ctx);
+        this.textures.addCanvas(KEY, canvas);
       }
     }
 
-    // Matas de pasto sueltas, para que no quede una alfombra lisa
-    g.fillStyle(0x286038, 0.55);
-    for (let i = 0; i < 700; i++) {
-      const x = rnd.between(0, WORLD_WIDTH);
-      const y = rnd.between(0, WORLD_HEIGHT);
-      g.fillRect(x, y, 3, rnd.between(3, 7));
+    if (this.textures.exists(KEY)) {
+      this.add.image(0, 0, KEY).setOrigin(0, 0).setDepth(-20);
     }
-
-    // --- Senderos, con borde de piedra a los costados
-    const anchoCamino = 116;
-    const cx = WORLD_WIDTH / 2;
-    const cy = WORLD_HEIGHT / 2;
-
-    g.fillStyle(0x8a7354, 1);
-    g.fillRect(cx - anchoCamino / 2 - 5, 0, anchoCamino + 10, WORLD_HEIGHT);
-    g.fillRect(0, cy - anchoCamino / 2 - 5, WORLD_WIDTH, anchoCamino + 10);
-
-    g.fillStyle(0xbfa47b, 1);
-    g.fillRect(cx - anchoCamino / 2, 0, anchoCamino, WORLD_HEIGHT);
-    g.fillRect(0, cy - anchoCamino / 2, WORLD_WIDTH, anchoCamino);
-
-    // Textura de baldosas del sendero
-    g.fillStyle(0xb39b74, 0.6);
-    for (let y = 0; y < WORLD_HEIGHT; y += 34) {
-      g.fillRect(cx - anchoCamino / 2, y, anchoCamino, 2);
-    }
-    for (let x = 0; x < WORLD_WIDTH; x += 34) {
-      g.fillRect(x, cy - anchoCamino / 2, 2, anchoCamino);
-    }
-
-    // --- Plazoleta circular, en anillos concentricos
-    g.fillStyle(0x8a7354, 1);
-    g.fillCircle(cx, cy, 196);
-    g.fillStyle(0xcbb489, 1);
-    g.fillCircle(cx, cy, 190);
-    g.fillStyle(0xc0a87c, 1);
-    g.fillCircle(cx, cy, 150);
-    g.fillStyle(0xcbb489, 1);
-    g.fillCircle(cx, cy, 120);
-
-    // --- Canteros de flores en las esquinas de la plazoleta
-    for (const [fx, fy] of [
-      [cx - 150, cy - 150],
-      [cx + 150, cy - 150],
-      [cx - 150, cy + 150],
-      [cx + 150, cy + 150],
-    ]) {
-      g.fillStyle(0x1f4d2c, 1);
-      g.fillCircle(fx, fy, 26);
-      g.fillStyle(0x2f6b3f, 1);
-      g.fillCircle(fx, fy, 22);
-      for (const color of [0xe8617d, 0xf0c04a, 0xe89a4a]) {
-        g.fillStyle(color, 1);
-        for (let i = 0; i < 5; i++) {
-          g.fillCircle(fx + rnd.between(-15, 15), fy + rnd.between(-15, 15), 3);
-        }
-      }
-    }
-
-    this.drawSolids(g, rnd);
-
-    // --- Viñeta: oscurece los bordes del mundo para que la vista caiga al centro
-    g.fillStyle(0x14301d, 1);
-    g.fillRect(0, 0, WORLD_WIDTH, 10);
-    g.fillRect(0, WORLD_HEIGHT - 10, WORLD_WIDTH, 10);
-    g.fillRect(0, 0, 10, WORLD_HEIGHT);
-    g.fillRect(WORLD_WIDTH - 10, 0, 10, WORLD_HEIGHT);
 
     this.drawPlaceLabels();
   }
 
-  /**
-   * Los obstaculos. Cada rectangulo de SOLIDS se dibuja como lo que representa, con
-   * su sombra proyectada abajo a la derecha: la sombra es lo que hace que el mundo
-   * deje de verse plano.
-   */
-  private drawSolids(g: Phaser.GameObjects.Graphics, rnd: Phaser.Math.RandomDataGenerator) {
+  private paintPlaza(ctx: CanvasRenderingContext2D) {
     const cx = WORLD_WIDTH / 2;
     const cy = WORLD_HEIGHT / 2;
+    const rnd = new Phaser.Math.RandomDataGenerator(["live3d-plaza"]);
 
-    // Sombras de todo, primero, para que ninguna quede encima de un objeto
-    g.fillStyle(0x000000, 0.22);
-    for (const s of SOLIDS) {
-      g.fillRoundedRect(s.x + 7, s.y + 9, s.w, s.h, 6);
-    }
+    const circulo = (x: number, y: number, r: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    const rect = (x: number, y: number, w: number, h: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, w, h);
+    };
 
-    // --- Fuente (580,580,120,120)
-    g.fillStyle(0x9aa6ad, 1);
-    g.fillCircle(cx, cy, 62);
-    g.fillStyle(0xb9c4c9, 1);
-    g.fillCircle(cx, cy, 56);
-    g.fillStyle(0x2f7fa8, 1);
-    g.fillCircle(cx, cy, 46);
-    g.fillStyle(0x49a6d4, 1);
-    g.fillCircle(cx, cy, 42);
-    g.fillStyle(0x7fc9ea, 0.7);
-    g.fillCircle(cx - 10, cy - 10, 14);
-    // Columna del centro
-    g.fillStyle(0x8e9aa1, 1);
-    g.fillCircle(cx, cy, 14);
-    g.fillStyle(0xc3ced3, 1);
-    g.fillCircle(cx, cy - 3, 11);
-
-    // --- Escenario (540,250,200,110): tarima de madera
-    g.fillStyle(0x6b4526, 1);
-    g.fillRoundedRect(540, 250, 200, 110, 6);
-    g.fillStyle(0x8a5b33, 1);
-    g.fillRoundedRect(540, 250, 200, 96, 6);
-    g.fillStyle(0x74492a, 0.8);
-    for (let i = 0; i < 200; i += 22) {
-      g.fillRect(540 + i, 252, 2, 92);
-    }
-    g.fillStyle(0xc2452f, 1);
-    g.fillRect(540, 250, 200, 8);
-
-    // --- Cantero de arboles (900,740,130,130)
-    g.fillStyle(0x4a3625, 1);
-    g.fillRoundedRect(900, 740, 130, 130, 8);
-    g.fillStyle(0x5c4430, 1);
-    g.fillRoundedRect(904, 744, 122, 122, 8);
-    for (const [tx, ty, r] of [
-      [938, 786, 30],
-      [994, 812, 26],
-      [948, 840, 24],
+    // --- Pasto: tonos en parches irregulares. El damero anterior parecia un mantel.
+    rect(0, 0, WORLD_WIDTH, WORLD_HEIGHT, "#2f6b3f");
+    for (const [tono, cantidad, radio] of [
+      ["#35764a", 260, 90],
+      ["#3c8152", 180, 60],
     ] as const) {
-      g.fillStyle(0x000000, 0.18);
-      g.fillCircle(tx + 5, ty + 7, r);
-      g.fillStyle(0x1d4e2b, 1);
-      g.fillCircle(tx, ty, r);
-      g.fillStyle(0x2a6e3a, 1);
-      g.fillCircle(tx - 4, ty - 5, r - 6);
-      g.fillStyle(0x379048, 0.9);
-      g.fillCircle(tx - 8, ty - 10, r - 14);
-    }
-
-    // --- Bancos (270,700,120,30) y (270,810,120,30)
-    for (const by of [700, 810]) {
-      g.fillStyle(0x5a4029, 1);
-      g.fillRoundedRect(270, by, 120, 30, 4);
-      g.fillStyle(0x8a6236, 1);
-      g.fillRoundedRect(270, by, 120, 22, 4);
-      g.fillStyle(0x6f4e2b, 1);
-      for (let i = 4; i < 120; i += 16) {
-        g.fillRect(270 + i, by + 3, 3, 16);
+      for (let i = 0; i < cantidad; i++) {
+        circulo(rnd.between(0, WORLD_WIDTH), rnd.between(0, WORLD_HEIGHT), rnd.between(20, radio), tono);
       }
-      g.fillStyle(0x3d3d3d, 1);
-      g.fillRect(280, by + 24, 8, 6);
-      g.fillRect(372, by + 24, 8, 6);
+    }
+    ctx.fillStyle = "rgba(40,96,56,0.55)";
+    for (let i = 0; i < 900; i++) {
+      ctx.fillRect(rnd.between(0, WORLD_WIDTH), rnd.between(0, WORLD_HEIGHT), 3, rnd.between(3, 7));
     }
 
-    // --- Farolas: decoracion sin colision, marcan el sendero
-    for (const [lx, ly] of [
-      [cx - 90, cy - 230],
-      [cx + 90, cy - 230],
-      [cx - 90, cy + 230],
-      [cx + 90, cy + 230],
+    // --- Senderos con borde de piedra
+    const ancho = 116;
+    rect(cx - ancho / 2 - 5, 0, ancho + 10, WORLD_HEIGHT, "#8a7354");
+    rect(0, cy - ancho / 2 - 5, WORLD_WIDTH, ancho + 10, "#8a7354");
+    rect(cx - ancho / 2, 0, ancho, WORLD_HEIGHT, "#bfa47b");
+    rect(0, cy - ancho / 2, WORLD_WIDTH, ancho, "#bfa47b");
+
+    ctx.fillStyle = "rgba(179,155,116,0.6)";
+    for (let y = 0; y < WORLD_HEIGHT; y += 34) ctx.fillRect(cx - ancho / 2, y, ancho, 2);
+    for (let x = 0; x < WORLD_WIDTH; x += 34) ctx.fillRect(x, cy - ancho / 2, 2, ancho);
+
+    // --- Plazoleta en anillos
+    circulo(cx, cy, 196, "#8a7354");
+    circulo(cx, cy, 190, "#cbb489");
+    circulo(cx, cy, 150, "#c0a87c");
+    circulo(cx, cy, 120, "#cbb489");
+
+    // --- Canteros de flores
+    for (const [fx, fy] of [
+      [cx - 150, cy - 150], [cx + 150, cy - 150],
+      [cx - 150, cy + 150], [cx + 150, cy + 150],
     ]) {
-      g.fillStyle(0x000000, 0.2);
-      g.fillEllipse(lx + 4, ly + 6, 18, 8);
-      g.fillStyle(0x37414a, 1);
-      g.fillRect(lx - 2, ly - 26, 4, 26);
-      g.fillStyle(0xffd98a, 1);
-      g.fillCircle(lx, ly - 30, 7);
-      g.fillStyle(0xfff3cd, 0.25);
-      g.fillCircle(lx, ly - 30, 16);
+      circulo(fx, fy, 26, "#1f4d2c");
+      circulo(fx, fy, 22, "#2f6b3f");
+      for (const color of ["#e8617d", "#f0c04a", "#e89a4a"]) {
+        for (let i = 0; i < 5; i++) {
+          circulo(fx + rnd.between(-15, 15), fy + rnd.between(-15, 15), 3, color);
+        }
+      }
     }
 
-    void rnd;
+    // --- Sombras de los obstaculos, todas juntas antes de dibujarlos
+    ctx.fillStyle = "rgba(0,0,0,0.22)";
+    for (const s of SOLIDS) ctx.fillRect(s.x + 7, s.y + 9, s.w, s.h);
+
+    // --- Fuente
+    circulo(cx, cy, 62, "#9aa6ad");
+    circulo(cx, cy, 56, "#b9c4c9");
+    circulo(cx, cy, 46, "#2f7fa8");
+    circulo(cx, cy, 42, "#49a6d4");
+    ctx.fillStyle = "rgba(127,201,234,0.7)";
+    ctx.beginPath(); ctx.arc(cx - 10, cy - 10, 14, 0, Math.PI * 2); ctx.fill();
+    circulo(cx, cy, 14, "#8e9aa1");
+    circulo(cx, cy - 3, 11, "#c3ced3");
+
+    // --- Escenario: tarima de madera
+    rect(540, 250, 200, 110, "#6b4526");
+    rect(540, 250, 200, 96, "#8a5b33");
+    ctx.fillStyle = "rgba(116,73,42,0.8)";
+    for (let i = 0; i < 200; i += 22) ctx.fillRect(540 + i, 252, 2, 92);
+    rect(540, 250, 200, 8, "#c2452f");
+
+    // --- Cantero con arboles
+    rect(900, 740, 130, 130, "#4a3625");
+    rect(904, 744, 122, 122, "#5c4430");
+    for (const [tx, ty, r] of [[938, 786, 30], [994, 812, 26], [948, 840, 24]] as const) {
+      ctx.fillStyle = "rgba(0,0,0,0.18)";
+      ctx.beginPath(); ctx.arc(tx + 5, ty + 7, r, 0, Math.PI * 2); ctx.fill();
+      circulo(tx, ty, r, "#1d4e2b");
+      circulo(tx - 4, ty - 5, r - 6, "#2a6e3a");
+      circulo(tx - 8, ty - 10, Math.max(2, r - 14), "#379048");
+    }
+
+    // --- Bancos de madera
+    for (const by of [700, 810]) {
+      rect(270, by, 120, 30, "#5a4029");
+      rect(270, by, 120, 22, "#8a6236");
+      for (let i = 4; i < 120; i += 16) rect(270 + i, by + 3, 3, 16, "#6f4e2b");
+      rect(280, by + 24, 8, 6, "#3d3d3d");
+      rect(372, by + 24, 8, 6, "#3d3d3d");
+    }
+
+    // --- Farolas (decoracion, sin colision)
+    for (const [lx, ly] of [
+      [cx - 90, cy - 230], [cx + 90, cy - 230],
+      [cx - 90, cy + 230], [cx + 90, cy + 230],
+    ]) {
+      rect(lx - 2, ly - 26, 4, 26, "#37414a");
+      circulo(lx, ly - 30, 7, "#ffd98a");
+      ctx.fillStyle = "rgba(255,243,205,0.25)";
+      ctx.beginPath(); ctx.arc(lx, ly - 30, 16, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // --- Borde del mundo
+    rect(0, 0, WORLD_WIDTH, 10, "#14301d");
+    rect(0, WORLD_HEIGHT - 10, WORLD_WIDTH, 10, "#14301d");
+    rect(0, 0, 10, WORLD_HEIGHT, "#14301d");
+    rect(WORLD_WIDTH - 10, 0, 10, WORLD_HEIGHT, "#14301d");
   }
 
   private drawPlaceLabels() {
@@ -464,6 +430,8 @@ export class WorldScene extends Phaser.Scene {
     const isMine = !player.userId || player.isHost === this.isHost;
     const size = player.isHost ? 28 : 22;
 
+    const shadow = this.add.ellipse(0, size / 2 + 3, size * 0.95, size * 0.4, 0x000000, 0.28);
+
     const body = this.add.circle(0, 0, size / 2, player.tint);
     body.setStrokeStyle(2, player.isHost ? 0xffffff : 0x1b2b1f, 0.9);
 
@@ -493,11 +461,12 @@ export class WorldScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setVisible(false);
 
-    const container = this.add.container(player.x, player.y, [body, initial, label, emoteBadge]);
+    const container = this.add.container(player.x, player.y, [shadow, body, initial, label, emoteBadge]);
     container.setDepth(player.y);
 
     const visual: AvatarVisual = {
       container,
+      shadow,
       body,
       label,
       initial,
@@ -636,10 +605,17 @@ export class WorldScene extends Phaser.Scene {
         const hop = Math.abs(Math.sin(this.time.now / 130)) * 12;
         targetY -= hop;
         c.rotation = 0;
+        // La sombra se queda en el piso y se achica: es lo que vende el salto.
+        visual.shadow.setY(visual.size / 2 + 3 + hop);
+        visual.shadow.setScale(1 - hop / 40);
       } else if (visual.emote === Emote.WAVE) {
         c.rotation = Math.sin(this.time.now / 100) * 0.12;
       } else {
         c.rotation = 0;
+        if (visual.shadow.scaleX !== 1) {
+          visual.shadow.setScale(1);
+          visual.shadow.setY(visual.size / 2 + 3);
+        }
       }
 
       c.y += (targetY - c.y) * LERP;
