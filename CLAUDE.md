@@ -35,7 +35,7 @@ docs/         plan, arquitectura, GDD, notas de API
 ## Comandos
 > Mantener esta lista sincronizada con los `scripts` del `package.json` raíz.
 ```
-npm run dev          # shared (watch) + server :2567 + client :5173
+npm run dev          # server :2567 + client :5173  (compila shared antes, vía predev)
 npm run dev:server
 npm run dev:client
 npm run typecheck
@@ -46,9 +46,13 @@ npm run tiktok:test -- @usuario   # live real
 npm run tiktok:test -- --raw      # además vuelca el objeto crudo
 ```
 
-**`@live3d/shared` se consume compilado** (`dist/`), no desde `src/`. Por eso `dev` lo compila
-antes de arrancar (`predev`) y lo deja en watch, y `build`/`typecheck` lo construyen primero.
+**`@live3d/shared` se consume compilado** (`dist/`), no desde `src/`. `predev` lo compila antes
+de arrancar, y `build`/`typecheck` lo construyen primero.
 Si aparece `Cannot find module '@live3d/shared'`, corré `npm run build -w @live3d/shared`.
+
+**Si tocás algo de `shared`, reiniciá `npm run dev`.** No está en watch a propósito: `tsc --watch`
+reescribe `dist/` al arrancar y eso hacía que `tsx watch` reiniciara el server antes de terminar
+de bootear, dejándolo colgado sin escuchar nunca.
 
 ## Reglas de trabajo
 - **El servidor es la única fuente de verdad.** El cliente nunca decide plata, colisión con
@@ -85,3 +89,13 @@ Si aparece `Cannot find module '@live3d/shared'`, corré `npm run build -w @live
   `setSimulationInterval()` están deprecados.
 - Cualquier comparación contra un secreto del `.env` tiene que rechazar el valor vacío primero:
   con la variable sin definir, `undefined === undefined` da `true` y todos entran como host.
+- **`concurrently` necesita `--raw` para que `tsx watch` funcione** (en Windows al menos). Sin
+  `--raw`, el proceso hijo del server queda vivo pero nunca escucha ni imprime nada: parece que
+  no arrancó y no hay ningún error. Se pierden los prefijos de color, y vale la pena.
+- **Nunca registrar `process.on("SIGINT"/"SIGTERM")` en el server.** Poner un handler propio
+  reemplaza el comportamiento por defecto de Node (terminar), así que el proceso sobrevive
+  reteniendo el puerto y `tsx watch` espera para siempre. Para limpiar al cerrar, usar
+  `gameServer.onShutdown(...)`.
+- **`enableExtendedGiftInfo: true` rompe la conexión con TikTok**: pega a un endpoint de Euler
+  Stream que exige plan Business. El error dice "Failed to sign a request" y parece un problema
+  de auth, pero es esa sola opción. El costo en diamantes ya viene en `gift.diamondCount`.

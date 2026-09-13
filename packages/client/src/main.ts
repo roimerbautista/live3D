@@ -3,10 +3,15 @@ import { WorldScene } from "./scenes/WorldScene.js";
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
-  width: 800,
-  height: 600,
-  parent: "game-container",
-  backgroundColor: "#1e1e2f",
+  // La vista se adapta a la ventana: en OBS se captura la ventana entera.
+  scale: {
+    mode: Phaser.Scale.RESIZE,
+    parent: "game-container",
+    width: "100%",
+    height: "100%",
+  },
+  backgroundColor: "#1b2b1f",
+  pixelArt: true,
   scene: [WorldScene],
 };
 

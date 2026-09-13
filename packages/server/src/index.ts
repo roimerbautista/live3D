@@ -4,6 +4,7 @@ import { Server } from "colyseus";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { WorldRoom } from "./rooms/WorldRoom.js";
 import { createLiveEventSource, describeStatus } from "./tiktok/index.js";
+import { liveBus } from "./live-bus.js";
 
 const port = Number(process.env.PORT || 2567);
 
@@ -24,13 +25,15 @@ gameServer.define("world", WorldRoom);
 await gameServer.listen(port);
 console.log(`🎮 Game server listening on http://localhost:${port}`);
 
-// Fase 1: los eventos ya entran al servidor. Por ahora solo se cuentan —
-// en la Fase 2 la WorldRoom los convierte en avatares.
+// El ingest publica en el bus; la WorldRoom se suscribe y convierte cada evento en un avatar.
 const liveSource = createLiveEventSource();
 liveSource.onStatus((status) => console.log(`[tiktok:${liveSource.kind}] ${describeStatus(status)}`));
 
 let eventCount = 0;
-liveSource.onEvent(() => eventCount++);
+liveSource.onEvent((event) => {
+  eventCount++;
+  liveBus.publish(event);
+});
 setInterval(() => {
   if (eventCount > 0) {
     console.log(`[tiktok:${liveSource.kind}] ${eventCount} eventos en el último minuto`);
@@ -40,6 +43,8 @@ setInterval(() => {
 
 await liveSource.start();
 
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, () => void liveSource.stop());
-}
+// Cerrar el ingest vía Colyseus, NO con process.on("SIGTERM").
+// Registrar un handler propio de señal REEMPLAZA el comportamiento por defecto de
+// Node (terminar el proceso): el server se quedaba vivo reteniendo el puerto, y
+// `tsx watch` esperaba para siempre a que muriera. Un reinicio y no volvía nunca.
+gameServer.onShutdown(() => liveSource.stop());

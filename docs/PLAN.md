@@ -50,14 +50,14 @@ con `live` y un live real, salen los reales.
 
 Todavía no se interactúa. El objetivo es verse.
 
-- [ ] Room de Colyseus `WorldRoom` con `state.players: MapSchema<PlayerState>`.
-- [ ] **Mi avatar**: entra con un token de host (`HOST_TOKEN` en `.env`), se mueve con WASD o
+- [x] Room de Colyseus `WorldRoom` con `state.players: MapSchema<PlayerState>`.
+- [x] **Mi avatar**: entra con un token de host (`HOST_TOKEN` en `.env`), se mueve con WASD o
       joystick de mando, y es el único que tiene `isHost = true`.
-- [ ] **La cámara sigue al host** en la vista que se transmite. Zoom cómodo para ver ~15 personas.
-- [ ] Un mapa chico pero lindo: **una plaza**, no una ciudad. 40×40 tiles alcanza.
-- [ ] Cualquiera que comente en el live spawnea como avatar cerca de la plaza, con su nickname
+- [x] **La cámara sigue al host** en la vista que se transmite. Zoom cómodo para ver ~15 personas.
+- [x] Un mapa chico pero lindo: **una plaza**, no una ciudad. 40×40 tiles alcanza.
+- [x] Cualquiera que comente en el live spawnea como avatar cerca de la plaza, con su nickname
       arriba, y vaga solo (waypoints) si nadie lo controla.
-- [ ] Despawn por inactividad (10 min sin eventos).
+- [x] Despawn por inactividad (10 min sin eventos).
 - [ ] Captura en OBS: **Window Capture de la ventana del juego**, no browser source transparente.
       Más simple y más performante ahora que la escena es la principal, no un overlay.
 
