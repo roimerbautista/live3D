@@ -41,8 +41,34 @@ const SEPARATION_CELL = 32;
 const FOLLOW_MIN_DISTANCE = 40;
 const FOLLOW_MAX_DISTANCE = 90;
 
-/** Sin eventos por este tiempo, el avatar se va. Configurable por .env. */
-const DEFAULT_IDLE_MINUTES = 10;
+/**
+ * Sin eventos por este tiempo, el avatar se va. Configurable por .env.
+ *
+ * 3 minutos, no 10: TikTok no avisa cuándo alguien se va del live, así que el único
+ * indicio de que se fue es que deje de dar señales. Con 10 minutos la plaza se
+ * llenaba de gente que ya no estaba mirando.
+ */
+const DEFAULT_IDLE_MINUTES = 3;
+
+/**
+ * Qué eventos hacen aparecer a alguien por primera vez.
+ *
+ * `join` queda AFUERA a propósito: en TikTok ese evento se dispara con solo pasar por
+ * el live deslizando el feed, y es el más frecuente de todos. Esa gente no está
+ * mirando — aparecía igual y se quedaba ocupando la plaza.
+ *
+ * Los que sí cuentan son actos deliberados: comentar, dar like, seguir, compartir,
+ * regalar. Un `join` de alguien que YA tiene avatar sí lo mantiene vivo: significa
+ * que volvió.
+ */
+const SPAWN_EVENTS = new Set(["chat", "like", "follow", "share", "gift"]);
+
+/**
+ * Tope duro de avatares. Aunque todos participen, más que esto no entra en pantalla:
+ * los nombres se superponen y no se entiende nada. Cuando se pasa, se van los que
+ * hace más tiempo que no dan señales.
+ */
+const DEFAULT_MAX_AVATARS = 80;
 
 /** Estado de la IA de cada avatar no controlado. No va al state: el cliente no lo necesita. */
 interface WanderBrain {
@@ -69,6 +95,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   private bannedUsers = new Set<string>();
 
   private idleMs = DEFAULT_IDLE_MINUTES * 60_000;
+  private maxAvatars = DEFAULT_MAX_AVATARS;
   private unsubscribeLive?: () => void;
 
   onCreate(_options: any) {
@@ -76,6 +103,9 @@ export class WorldRoom extends Room<{ state: WorldState }> {
 
     const configured = Number(process.env.IDLE_DESPAWN_MINUTES);
     if (Number.isFinite(configured) && configured > 0) this.idleMs = configured * 60_000;
+
+    const maxCfg = Number(process.env.MAX_AVATARS);
+    if (Number.isFinite(maxCfg) && maxCfg > 0) this.maxAvatars = maxCfg;
 
     this.loadBannedWords();
 
@@ -152,6 +182,9 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     let player = this.state.players.get(avatarId);
 
     if (!player) {
+      // Solo participar de verdad te hace aparecer. Pasar por el live, no.
+      if (!SPAWN_EVENTS.has(event.type)) return;
+
       player = this.spawnAvatar(avatarId, {
         userId: event.userId,
         uniqueId: event.uniqueId,
@@ -374,18 +407,54 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     let removed = 0;
 
     for (const [avatarId, brain] of this.brains) {
-      const player = this.state.players.get(avatarId);
-      if (!player || player.isHost || player.controlled) continue;
+      if (!this.isDespawnable(avatarId)) continue;
       if (brain.lastSeen > cutoff) continue;
-
-      this.queueManager.removeFromQueue(this.state, avatarId, this.state.players);
-      this.state.players.delete(avatarId);
-      this.brains.delete(avatarId);
-      this.intents.delete(avatarId);
+      this.removeAvatar(avatarId);
       removed++;
     }
 
-    if (removed > 0) console.log(`[world] ${removed} avatares inactivos se fueron`);
+    removed += this.enforceMaxAvatars();
+    if (removed > 0) {
+      console.log(`[world] se fueron ${removed} inactivos - quedan ${this.state.players.size}`);
+    }
+  }
+
+  /**
+   * Si hay mas avatares que el tope, saca a los que hace mas tiempo que no participan.
+   *
+   * El tope es lo que garantiza que la pantalla siga siendo legible por mucha
+   * audiencia que haya: el timeout solo no alcanza si entra gente mas rapido de lo
+   * que se va, que es justo lo que pasa en un live con cientos de espectadores.
+   */
+  private enforceMaxAvatars(): number {
+    const excess = this.state.players.size - this.maxAvatars;
+    if (excess <= 0) return 0;
+
+    const candidatos = [...this.brains.entries()]
+      .filter(([avatarId]) => this.isDespawnable(avatarId))
+      .sort((a, b) => a[1].lastSeen - b[1].lastSeen);
+
+    let removed = 0;
+    for (const [avatarId] of candidatos) {
+      if (removed >= excess) break;
+      this.removeAvatar(avatarId);
+      removed++;
+    }
+    return removed;
+  }
+
+  /** El host y quien este conectado desde el navegador nunca se van solos. */
+  private isDespawnable(avatarId: string): boolean {
+    const player = this.state.players.get(avatarId);
+    if (!player) return false;
+    return !player.isHost && !player.controlled;
+  }
+
+  private removeAvatar(avatarId: string): void {
+    this.queueManager.removeFromQueue(this.state, avatarId, this.state.players);
+    this.state.players.delete(avatarId);
+    this.brains.delete(avatarId);
+    this.intents.delete(avatarId);
   }
 
   // ---------------------------------------------------------------------- simulación

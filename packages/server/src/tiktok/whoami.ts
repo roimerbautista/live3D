@@ -1,8 +1,16 @@
 /**
- * `npm run tiktok:whoami -- @tuusuario`
+ * `npm run tiktok:whoami -- @tuusuario [--room @otrousuario]`
  *
  * Averigua tu `userId` de TikTok, que es lo que va en `HOST_TIKTOK_USER_ID` para que
  * el juego reconozca tus comentarios como comandos de host.
+ *
+ * Son dos cosas distintas y conviene no confundirlas:
+ *   - **a qué live se conecta** (`--room`, o `TIKTOK_USERNAME` del .env)
+ *   - **de quién queremos el id** (el argumento suelto)
+ *
+ * Normalmente coinciden, porque transmitís vos. Pero si estás probando contra el live
+ * de otra persona, el id que necesitás sigue siendo el tuyo: conectás a la sala de esa
+ * persona y comentás desde tu cuenta.
  *
  * ## Por qué no se saca de la info de la sala
  *
@@ -17,17 +25,31 @@
  */
 import { TikTokLiveConnection, WebcastEvent } from "tiktok-live-connector";
 
-const raw = process.argv.slice(2).find((a) => !a.startsWith("--"));
-const username = (raw ?? process.env.TIKTOK_USERNAME ?? "").replace(/^@/, "");
+const args = process.argv.slice(2);
+const clean = (v: string | undefined) => (v ?? "").replace(/^@/, "").trim();
 
-if (!username) {
-  console.error("Uso: npm run tiktok:whoami -- @tuusuario");
+const roomFlagIndex = args.indexOf("--room");
+const roomArg = roomFlagIndex !== -1 ? args[roomFlagIndex + 1] : undefined;
+// Mismo cuidado que en say.ts: con roomFlagIndex en -1, `-1 + 1 = 0` descartaría
+// el primer argumento. Acá venía funcionando de casualidad porque caía al
+// TIKTOK_USERNAME del .env.
+const positional = args.find(
+  (a, i) => !a.startsWith("--") && !(roomFlagIndex !== -1 && i === roomFlagIndex + 1)
+);
+
+/** De quién queremos el userId. */
+const target = clean(positional) || clean(process.env.TIKTOK_USERNAME);
+/** A qué live nos conectamos para escucharlo. */
+const room = clean(roomArg) || clean(process.env.TIKTOK_USERNAME) || target;
+
+if (!target || !room) {
+  console.error("Uso: npm run tiktok:whoami -- @tuusuario [--room @otrousuario]");
   process.exit(1);
 }
 
 type WebcastEmitter = { on(event: string, handler: (data: any) => void): unknown };
 
-const connection = new TikTokLiveConnection(username, {
+const connection = new TikTokLiveConnection(room, {
   processInitialData: true,
   fetchRoomInfoOnConnect: true,
   enableExtendedGiftInfo: false,
@@ -36,13 +58,15 @@ const connection = new TikTokLiveConnection(username, {
 const emitter = connection as unknown as WebcastEmitter;
 emitter.on("error", () => {});
 
-console.log(`\nConectando al live de @${username}…`);
+console.log(`\nConectando al live de @${room}…`);
+
+console.log(`Buscando el userId de @${target}`);
 
 let resuelto = false;
 
 function revisar(user: any): void {
   if (resuelto || !user) return;
-  if (String(user.displayId ?? "").toLowerCase() !== username.toLowerCase()) return;
+  if (String(user.displayId ?? "").toLowerCase() !== target.toLowerCase()) return;
 
   resuelto = true;
   console.log(`\n✅ Encontrado: @${user.displayId}  (${user.nickname})\n`);

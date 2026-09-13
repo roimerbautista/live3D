@@ -111,7 +111,12 @@ export class LiveSource extends BaseLiveSource {
     const emitter = connection as unknown as WebcastEmitter;
 
     emitter.on(WebcastEvent.CHAT, (data: any) => {
-      const comment = String(data?.comment ?? "").trim();
+      // OJO: en el proto **v3** el texto del comentario es `content`. En el v1 era
+      // `comment`, y ese nombre es el que documenta el README. Si se lee `comment`,
+      // los eventos de chat llegan igual pero con el texto en `undefined`: nadie
+      // comenta nunca, no hay burbujas, no funciona ningún comando, y no aparece
+      // ni un error. Se aceptan los dos por las dudas.
+      const comment = String(data?.content ?? data?.comment ?? "").trim();
       if (!comment) return;
       this.emit({ ...toUser(data?.user), type: "chat", ts: Date.now(), payload: { comment } });
     });

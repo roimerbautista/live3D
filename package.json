@@ -16,7 +16,8 @@
     "build": "npm run build -w @live3d/shared && npm run build -w @live3d/server && npm run build -w @live3d/client",
     "clean": "node -e \"for (const p of ['shared','server','client']) require('fs').rmSync('packages/'+p+'/dist',{recursive:true,force:true})\"",
     "tiktok:test": "npm run build -w @live3d/shared && npm run tiktok:test -w @live3d/server --",
-    "tiktok:whoami": "npm run build -w @live3d/shared && npm run tiktok:whoami -w @live3d/server --"
+    "tiktok:whoami": "npm run build -w @live3d/shared && npm run tiktok:whoami -w @live3d/server --",
+    "say": "npm run say -w @live3d/server --"
   },
   "engines": {
     "node": ">=22"

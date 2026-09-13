@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { Client, Room, getStateCallbacks } from "@colyseus/sdk";
 import {
+  Behavior,
   Emote,
   PLACES,
   SOLIDS,
@@ -29,10 +30,25 @@ interface AvatarVisual {
   targetY: number;
   emote: number;
   tint: number;
+  /** Epoch ms hasta el que se muestra el nombre por haber comentado recien. */
+  nameUntil: number;
 }
 
 const LERP = 0.22;
 const PHOTO_SIZE = 72;
+
+/**
+ * Cuanto queda visible el nombre de alguien despues de que comenta.
+ *
+ * Con 80 personas en pantalla, 80 carteles de nombre se superponen hasta volverse
+ * ilegibles. Los circulos con foto amontonados se ven bien -- parecen una multitud
+ * de verdad; el ruido son los nombres. Asi que el nombre se muestra solo de quien
+ * esta haciendo algo: comentando, en la fila, siguiendo al host, o parado al lado.
+ */
+const NAME_VISIBLE_MS = 9000;
+
+/** Radio alrededor del host donde el nombre siempre se ve. */
+const NAME_NEAR_HOST = 150;
 
 function makeCircularTexture(scene: Phaser.Scene, sourceKey: string): string {
   const circleKey = `${sourceKey}_round`;
@@ -258,6 +274,9 @@ export class WorldScene extends Phaser.Scene {
 
     // Mensajes del servidor para burbujas efímeras
     this.room.onMessage("bubble", (msg: BubbleMessage) => {
+      // Comentar es lo que "enciende" tu nombre sobre la cabeza.
+      const v = this.avatars.get(msg.avatarId);
+      if (v) v.nameUntil = Date.now() + NAME_VISIBLE_MS;
       this.bubbleManager.showBubble(msg, (id) => {
         const av = this.avatars.get(id);
         return av ? { x: av.container.x, y: av.container.y } : undefined;
@@ -316,6 +335,8 @@ export class WorldScene extends Phaser.Scene {
       targetY: player.y,
       emote: player.emote,
       tint: player.tint,
+      // Recien aparecido: se muestra el nombre un rato para que se note quien llego.
+      nameUntil: Date.now() + NAME_VISIBLE_MS,
     };
     this.avatars.set(avatarId, visual);
     this.requestPhoto(visual, avatarId, player.avatarUrl);
@@ -390,15 +411,49 @@ export class WorldScene extends Phaser.Scene {
     return this.room?.state.players.get("host") !== undefined;
   }
 
+  /**
+   * Decide de quién se ve el nombre.
+   *
+   * Se muestra solo de quien está participando; el resto queda como una multitud de
+   * círculos con foto, que es como se ve bien. Mostrar los 80 nombres a la vez los
+   * superpone hasta que no se lee ninguno — ni siquiera el de los que sí importan.
+   */
+  private updateNameVisibility(
+    avatarId: string,
+    visual: AvatarVisual,
+    hostPos: { x: number; y: number } | undefined,
+    now: number
+  ): void {
+    const player = this.room?.state.players.get(avatarId);
+    if (!player) return;
+
+    const cerca =
+      hostPos !== undefined &&
+      Math.hypot(player.x - hostPos.x, player.y - hostPos.y) < NAME_NEAR_HOST;
+
+    const visible =
+      player.isHost ||
+      player.queuePos >= 0 ||
+      player.behavior === Behavior.FOLLOW_HOST ||
+      player.controlled ||
+      visual.nameUntil > now ||
+      cerca;
+
+    if (visual.label.visible !== visible) visual.label.setVisible(visible);
+  }
+
   update() {
     const hostPlayer = this.room ? this.getHostPlayer() : undefined;
     const hostPos = hostPlayer
       ? { x: hostPlayer.x, y: hostPlayer.y, dir: hostPlayer.dir }
       : undefined;
 
+    const now = Date.now();
+
     // Interpolación y animaciones de avatar
-    for (const visual of this.avatars.values()) {
+    for (const [avatarId, visual] of this.avatars) {
       const c = visual.container;
+      this.updateNameVisibility(avatarId, visual, hostPos, now);
       c.x += (visual.targetX - c.x) * LERP;
       let targetY = visual.targetY;
 
